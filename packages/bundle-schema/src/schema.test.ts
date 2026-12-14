@@ -49,6 +49,20 @@ test("leg start and end points are optional, and carry no station fields", () =>
   assert.ok(schemaIssues("content", content).some((issue) => issue.path === "/legs/0/end"));
 });
 
+test("private station and waypoint notes allow up to 500 characters", () => {
+  const content = minimalContent();
+  const leg = content.legs[0];
+  const note = "א".repeat(500);
+  leg.start = { location: { lat: 32.1, lng: 34.81 }, authoringNotes: note };
+  leg.stations[0].authoringNotes = note;
+  assert.deepEqual(schemaIssues("content", content), []);
+  leg.start.authoringNotes += "x";
+  leg.stations[0].authoringNotes += "x";
+  const paths = schemaIssues("content", content).map((issue) => issue.path);
+  assert.ok(paths.includes("/legs/0/start/authoringNotes"));
+  assert.ok(paths.includes("/legs/0/stations/0/authoringNotes"));
+});
+
 test("more than three hints are rejected", () => {
   const content = minimalContent();
   const hint = { text: { he: "רמז", en: "Hint" }, cost: 10 };

@@ -1,10 +1,11 @@
 /// <reference types="node" />
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, test } from "node:test";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import type { Station, TrackContent } from "@riddles/bundle-schema";
 import type { Database } from "../db/client.ts";
-import { leaderboardEntries, trackVersions } from "../db/schema.ts";
+import { leaderboardEntries, tenants, trackDrafts, tracks, trackVersions } from "../db/schema.ts";
 import { badRequest } from "../errors.ts";
 import type { BuiltBundle, BundleBuilderFn } from "../publish.ts";
 import { buildServer } from "../server.ts";
@@ -15,6 +16,7 @@ import {
   seedSpringTrail,
   testContext,
 } from "../test-support.ts";
+import { fitLegBoundsToStations, type EditorTrack } from "./drafts.ts";
 import { registerConsole } from "./routes.ts";
 
 const open: Database[] = [];
@@ -483,6 +485,196 @@ test("a start point outside the stations' box grows the map region, and the trac
     })
   ).json();
   assert.equal(report.ok, true);
+});
+
+function pinWalk(content: TrackContent): TrackContent {
+  const walk = structuredClone(content);
+  walk.trackId = randomUUID();
+  walk.name = { en: "Spring Trail", he: "שביל המעיין" };
+  walk.slug = "walk";
+  delete walk.authoringNotes;
+  const pin = (n: number): Station => ({
+    id: randomUUID(),
+    title: { en: `Station ${n}`, he: `תחנה ${n}` },
+    location: { lat: 32.78 + n / 1000, lng: 34.99 },
+    challenge: null,
+    points: 0,
+    hints: [],
+    arrival: { methods: [], automatic: false },
+    reveal: { as: "pin" },
+    authoringNotes: `Check sign ${n} at the gate.`,
+  });
+  walk.legs = [{ id: randomUUID(), map: walk.legs[0].map, stations: [pin(1), pin(2)] }];
+  return walk;
+}
+
+test("public track summaries keep directions but omit the operator's start note", async () => {
+  const { app, content } = await harness();
+  const walk = pinWalk(content);
+  walk.legs[0].start = {
+    location: walk.legs[0].stations[0].location,
+    note: { en: "Meet here", he: "נפגשים כאן" },
+    authoringNotes: "Call the guide before opening",
+  };
+  const cookie = await login(app);
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 200);
+  // Even the deliberately permissive test builder returns the unstripped draft.
+  const release = await app.inject({
+    method: "POST",
+    url: `/console-api/tracks/${walk.trackId}/publish`,
+    headers: { cookie },
+  });
+  assert.equal(release.statusCode, 200, release.body);
+  const summary = await app.inject({ url: `/tracks/${walk.trackId}` });
+  assert.equal(summary.json().track.start.note.en, "Meet here");
+  assert.doesNotMatch(summary.body, /authoringNotes|Call the guide/);
+});
+
+function postWalk(app: App, cookie: string, content: unknown) {
+  return app.inject({
+    method: "POST",
+    url: "/console-api/walks",
+    headers: { cookie },
+    payload: { content },
+  });
+}
+
+test("a walk requires a signed-in operator, a valid ID and one outdoor leg with placed stations", async () => {
+  const { app, content, database } = await harness();
+  const walk = pinWalk(content);
+  assert.equal((await postWalk(app, "", walk)).statusCode, 401);
+  const cookie = await login(app);
+  const leg = walk.legs[0];
+  const first = leg.stations[0];
+  for (const invalid of [
+    undefined,
+    { ...walk, trackId: "invalid" },
+    { ...walk, legs: [leg, { ...leg, id: randomUUID() }] },
+    {
+      ...walk,
+      legs: [
+        { ...leg, map: { kind: "image", mediaId: randomUUID(), widthPx: 100, heightPx: 100 } },
+      ],
+    },
+    { ...walk, legs: [{ ...leg, start: {} }] },
+    ...[
+      [],
+      [first, first],
+      [{ ...first, authoringNotes: "x".repeat(501) }],
+      [{ ...first, challenge: content.legs[0].stations[0].challenge }],
+      [{ ...first, location: undefined }],
+      [{ ...first, location: { lat: 91, lng: 35 } }],
+    ].map((stations) => ({ ...walk, legs: [{ ...leg, stations }] })),
+  ]) {
+    assert.equal((await postWalk(app, cookie, invalid)).statusCode, 400);
+  }
+  assert.equal((await database.db.select().from(tracks)).length, 1);
+  assert.equal((await database.db.select().from(trackDrafts)).length, 0);
+});
+
+test("a walk imports once in capture order, fits bounds, keeps notes and stays private", async () => {
+  const { app, database, content, tenant } = await harness();
+  const cookie = await login(app);
+  const walk = pinWalk(content);
+  const leg = walk.legs[0];
+  leg.stations.reverse();
+  leg.stations[0].location = { lat: 32.794, lng: 34.99 };
+  leg.start = { location: { lat: 32.7, lng: 34.76 }, authoringNotes: "Check sign at entrance." };
+  leg.end = { location: { lat: 32.8, lng: 35.06 }, authoringNotes: "Check sign at exit." };
+  const expected = { trackId: walk.trackId, slug: "spring-trail-2" };
+  const [first, retry] = await Promise.all([
+    postWalk(app, cookie, walk),
+    postWalk(app, cookie, walk),
+  ]);
+  assert.equal(first.statusCode, 200);
+  assert.equal(retry.statusCode, 200);
+  assert.deepEqual(first.json(), expected);
+  assert.deepEqual(retry.json(), expected);
+  const stored = (await database.db.select().from(trackDrafts))[0]!;
+  const saved = stored.content;
+  assert.equal(saved.slug, expected.slug);
+  assert.equal(saved.legs[0].stations[0].authoringNotes, "Check sign 2 at the gate.");
+  assert.deepEqual(saved.legs[0].start, leg.start);
+  assert.deepEqual(saved.legs[0].end, leg.end);
+  assert.deepEqual(saved.legs[0].stations, leg.stations);
+  const map = saved.legs[0].map;
+  assert.equal(map.kind, "tiles");
+  const [west, south, east, north] = map.bounds;
+  assert.ok(west < 34.76 && south < 32.7 && east > 35.06 && north > 32.8);
+  assert.equal((await app.inject({ url: `/tracks/${walk.trackId}` })).statusCode, 404);
+  assert.equal((await app.inject({ url: `/tracks/${walk.trackId}/bundle` })).statusCode, 404);
+  const playerList = await app.inject({ url: `/tenants/${tenant.tenantId}/tracks` });
+  assert.deepEqual(
+    playerList.json().map((t: { trackId: string }) => t.trackId),
+    [content.trackId],
+  );
+  assert.doesNotMatch(playerList.body, /Check sign/);
+  const list = (await app.inject({ url: "/console-api/tracks", headers: { cookie } })).json()
+    .tracks;
+  assert.equal(list.length, 2);
+  assert.equal(list.find((t: EditorTrack) => t.trackId === walk.trackId).publishedVersion, null);
+
+  // A repeated import leaves even the timestamp alone. A later desktop edit wins.
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 200);
+  assert.deepEqual(await database.db.select().from(trackDrafts), [stored]);
+  const edited = structuredClone(saved);
+  edited.legs[0].stations[0].authoringNotes = "Checked by the editor.";
+  const put = await app.inject({
+    method: "PUT",
+    url: `/console-api/tracks/${walk.trackId}`,
+    headers: { cookie },
+    payload: { content: edited },
+  });
+  assert.equal(put.statusCode, 200);
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 409);
+  assert.deepEqual((await database.db.select().from(trackDrafts))[0]!.content, edited);
+});
+
+test("concurrent imports with different station notes preserve the first saved walk", async () => {
+  const { app, content } = await harness();
+  const cookie = await login(app);
+  const first = pinWalk(content);
+  const second = structuredClone(first);
+  second.legs[0].stations[0].authoringNotes = "Return on Tuesday.";
+  const res = await Promise.all([postWalk(app, cookie, first), postWalk(app, cookie, second)]);
+  assert.deepEqual(res.map((r) => r.statusCode).sort(), [200, 409]);
+  const saved = await app.inject({
+    url: `/console-api/tracks/${first.trackId}`,
+    headers: { cookie },
+  });
+  const expected = res[0].statusCode === 200 ? first : second;
+  assert.deepEqual(saved.json().content.legs[0].stations, expected.legs[0].stations);
+});
+
+test("walk imports cannot overwrite published tracks or acknowledge another tenant's drafts", async () => {
+  const { app, database, content, tenant } = await harness();
+  const cookie = await login(app);
+  const published = (await app.inject({ url: `/tracks/${content.trackId}` })).json();
+  const existing = { ...pinWalk(content), trackId: content.trackId };
+  assert.equal((await postWalk(app, cookie, existing)).statusCode, 409);
+  assert.deepEqual((await app.inject({ url: `/tracks/${content.trackId}` })).json(), published);
+  assert.equal((await database.db.select().from(trackDrafts)).length, 0);
+
+  const tenantId = randomUUID();
+  const walk = fitLegBoundsToStations(pinWalk(content));
+  await database.db
+    .insert(tenants)
+    .values({ id: tenantId, slug: "other", data: { ...tenant, tenantId, slug: "other" } });
+  await database.db.insert(tracks).values({ id: walk.trackId, tenantId, slug: walk.slug });
+  await database.db.insert(trackDrafts).values({ trackId: walk.trackId, content: walk });
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 409);
+  assert.deepEqual((await database.db.select().from(trackDrafts))[0]!.content, walk);
+});
+
+test("a failed walk save rolls back the track so the same phone can retry", async () => {
+  const { app, content, database } = await harness();
+  const cookie = await login(app);
+  const walk = pinWalk(content);
+  await database.db.execute(sql`ALTER TABLE track_drafts ADD CONSTRAINT fail_walk CHECK (false)`);
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 500);
+  assert.equal((await database.db.select().from(tracks)).length, 1);
+  await database.db.execute(sql`ALTER TABLE track_drafts DROP CONSTRAINT fail_walk`);
+  assert.equal((await postWalk(app, cookie, walk)).statusCode, 200);
 });
 
 test("badRequest carries a 400 (sanity for the shared error helper)", () => {

@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/copy-maplibre-worker.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "node --test \"tests/**/*.test.ts\""
   },
   "dependencies": {
     "@protomaps/basemaps": "^5.7.0",

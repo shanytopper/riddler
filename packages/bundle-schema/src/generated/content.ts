@@ -15,6 +15,10 @@ export type ContentBlock =
       mediaId: Uuid;
       caption?: LocalizedString;
     };
+/**
+ * Private field notes for the operator. Removed from every player bundle.
+ */
+export type PointNotes = string;
 export type Challenge = ChallengeText | ChallengeNumber | ChallengeChoice | ChallengeMultiChoice;
 
 /**
@@ -177,6 +181,7 @@ export interface Station {
    * Minted once and kept across versions: printed QR codes and analytics depend on it.
    */
   id: string;
+  authoringNotes?: PointNotes;
   title: LocalizedString;
   /**
    * Shown after arrival, before the challenge.
@@ -351,6 +356,7 @@ export interface Reveal {
  * A point on the leg that is not a station: shown on the map with its `note` (e.g. where exactly to meet), with no arrival step and no events. The note is optional; when present it must contain every language (builder invariant).
  */
 export interface Waypoint {
+  authoringNotes?: PointNotes;
   location?: Location1;
   imagePosition?: ImagePosition1;
   note?: LocalizedString;

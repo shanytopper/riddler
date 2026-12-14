@@ -69,6 +69,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
+  saveWalk: (content: TrackContent) =>
+    call<{ trackId: string; slug: string }>("/console-api/walks", {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
   track: (id: string) =>
     call<{ content: TrackContent }>(`/console-api/tracks/${encodeURIComponent(id)}`).then(
       (r) => r.content,

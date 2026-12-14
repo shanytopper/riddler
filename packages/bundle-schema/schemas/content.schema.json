@@ -194,10 +194,16 @@
       },
       "description": "Position on an image map as fractions of width and height, origin top-left."
     },
+    "pointNotes": {
+      "type": "string",
+      "maxLength": 500,
+      "description": "Private field notes for the operator. Removed from every player bundle."
+    },
     "waypoint": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "authoringNotes": { "$ref": "#/$defs/pointNotes" },
         "location": {
           "$ref": "#/$defs/location",
           "description": "Required on a tiles map, inside the leg's bounds. Optional on an image map."
@@ -392,6 +398,7 @@
           "$ref": "#/$defs/uuid",
           "description": "Minted once and kept across versions: printed QR codes and analytics depend on it."
         },
+        "authoringNotes": { "$ref": "#/$defs/pointNotes" },
         "title": { "$ref": "#/$defs/localizedString" },
         "intro": {
           "type": "array",

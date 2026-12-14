@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -78,6 +78,50 @@ test(
     );
   },
 );
+
+test("operator notes stay in the source and never reach players, including on later legs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "riddles-field-notes-"));
+  const contentPath = join(dir, "content.json");
+  const authored = JSON.parse(readFileSync(springTrail, "utf8")) as TrackContent;
+  authored.authoringNotes = "private-track";
+  const second = structuredClone(authored.legs[0]);
+  second.id = randomUUID();
+  for (const station of second.stations) station.id = randomUUID();
+  authored.legs.push(second);
+  for (const leg of authored.legs) {
+    assert.ok(leg.start && leg.end);
+    leg.start.authoringNotes = "private-start";
+    leg.end.authoringNotes = "private-end";
+    for (const station of leg.stations) station.authoringNotes = "private-station";
+  }
+  // Writing a QR token back to the source must preserve the private notes.
+  second.stations[0].arrival = { methods: ["qr"], automatic: false };
+  writeFileSync(contentPath, JSON.stringify(authored));
+  const result = await buildBundle({
+    contentPath,
+    outDir: join(dir, "out"),
+    tenantId: TENANT,
+    trackVersion: 1,
+    skipMapData: true,
+  });
+  const files = unzipSync(readFileSync(result.zipPath));
+  const privateData = /authoringNotes|private-/;
+  for (const file of Object.values(files))
+    assert.doesNotMatch(new TextDecoder().decode(file), privateData);
+  assert.doesNotMatch(readFileSync(result.manifestPath, "utf8"), privateData);
+  assert.doesNotMatch(JSON.stringify(result), privateData);
+  const published = JSON.parse(new TextDecoder().decode(files["content.json"])) as TrackContent;
+  const source = JSON.parse(readFileSync(contentPath, "utf8")) as TrackContent;
+  assert.ok(source.legs[1]?.stations[0].arrival.qrToken);
+  assert.equal(source.authoringNotes, authored.authoringNotes);
+  for (const [i, leg] of source.legs.entries()) {
+    assert.equal(leg.start?.authoringNotes, "private-start");
+    assert.equal(leg.end?.authoringNotes, "private-end");
+    assert.ok(leg.stations.every((station) => station.authoringNotes === "private-station"));
+    assert.deepEqual(published.legs[i]?.start?.note, leg.start?.note);
+    assert.deepEqual(published.legs[i]?.end?.note, leg.end?.note);
+  }
+});
 
 test("media are renamed to their ids, resized, listed in the manifest, and qr tokens are generated", async () => {
   const dir = mkdtempSync(join(tmpdir(), "riddles-authored-"));

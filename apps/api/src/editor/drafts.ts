@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Issue, Station, TrackContent } from "@riddles/bundle-schema";
 import { hasErrors, validateDocument } from "@riddles/bundle-schema";
 import { asc, desc, eq, sql } from "drizzle-orm";
 import type { Db } from "../db/client.ts";
 import { tenants, trackDrafts, trackVersions, tracks } from "../db/schema.ts";
-import { ApiError, badRequest, notFound, serviceUnavailable } from "../errors.ts";
+import { ApiError, badRequest, conflict, notFound, serviceUnavailable } from "../errors.ts";
 import {
   buildFromContent,
   storePublished,
@@ -92,14 +93,18 @@ export async function getDraft(db: Db, trackId: string): Promise<TrackContent> {
   return fitLegBoundsToStations(published);
 }
 
-/** Saves the draft after a schema check (invariant errors are allowed until publish). */
-export async function saveDraft(db: Db, trackId: string, content: unknown): Promise<void> {
-  const track = (await db.select().from(tracks).where(eq(tracks.id, trackId)).limit(1))[0];
-  if (!track) throw notFound(`no track ${trackId}`);
+/** Drafts must match the schema, but unfinished authoring work is allowed until publish. */
+function checkedDraft(content: unknown): TrackContent {
   const report = validateDocument("content", content);
   if (report.schema.length > 0)
     throw badRequest(`draft does not match the schema: ${report.schema[0]?.message ?? "invalid"}`);
-  const doc = content as TrackContent;
+  return content as TrackContent;
+}
+
+export async function saveDraft(db: Db, trackId: string, content: unknown): Promise<void> {
+  const track = (await db.select().from(tracks).where(eq(tracks.id, trackId)).limit(1))[0];
+  if (!track) throw notFound(`no track ${trackId}`);
+  const doc = checkedDraft(content);
   if (doc.trackId !== trackId) throw badRequest("draft trackId does not match the track");
   fitLegBoundsToStations(doc);
   await db
@@ -274,6 +279,72 @@ async function uniqueSlug(db: Db, tenantId: string, base: string): Promise<strin
     if (!taken.has(candidate)) return candidate;
   }
   return `${base}-${randomUUID().slice(0, 8)}`;
+}
+
+/** Import one phone walk as a new private draft. The phone keeps its UUID across retries. */
+export async function createWalkDraft(
+  db: Db,
+  tenantId: string,
+  content: unknown,
+): Promise<{ trackId: string; slug: string }> {
+  const doc = checkedDraft(content);
+  const leg = doc.legs[0];
+  if (doc.legs.length !== 1 || leg.map.kind !== "tiles")
+    throw badRequest("A walk needs one outdoor map.");
+  const points = [...leg.stations, leg.start, leg.end];
+  if (points.some((point) => point && !point.location))
+    throw badRequest("Every station, start and finish needs a location.");
+  if (new Set(leg.stations.map((station) => station.id)).size !== leg.stations.length)
+    throw badRequest("Each station needs a distinct ID.");
+  if (leg.stations.some((station) => station.challenge !== null))
+    throw badRequest("Save the walk as pins first, then add challenges in the editor.");
+
+  const { trackId } = doc;
+  const base = slugify(
+    doc.name.en?.trim() || doc.name.he?.trim() || doc.name[doc.defaultLanguage] || "",
+  );
+  fitLegBoundsToStations(doc);
+  return db.transaction(async (tx) => {
+    // The database arbitrates both ID and slug races. A simultaneous import with the same
+    // title may take our preferred slug, in which case retry with a unique suffix.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const slug =
+        attempt === 0
+          ? await uniqueSlug(tx, tenantId, base)
+          : `${base}-${randomUUID().slice(0, 8)}`;
+      const [created] = await tx
+        .insert(tracks)
+        .values({ id: trackId, tenantId, slug, publishedVersion: null })
+        .onConflictDoNothing()
+        .returning({ id: tracks.id });
+      if (created) {
+        await tx.insert(trackDrafts).values({ trackId, content: { ...doc, slug } });
+        return { trackId, slug };
+      }
+
+      // A lost response must never cause an upsert over later edits. Only acknowledge an
+      // unchanged, unpublished draft belonging to this tenant. The slug is assigned here.
+      const [existing] = await tx
+        .select({
+          slug: tracks.slug,
+          tenantId: tracks.tenantId,
+          version: tracks.publishedVersion,
+          content: trackDrafts.content,
+        })
+        .from(tracks)
+        .leftJoin(trackDrafts, eq(trackDrafts.trackId, tracks.id))
+        .where(eq(tracks.id, trackId));
+      if (!existing) continue;
+      if (
+        existing.tenantId === tenantId &&
+        existing.version === null &&
+        isDeepStrictEqual(existing.content, { ...doc, slug: existing.slug })
+      )
+        return { trackId, slug: existing.slug };
+      throw conflict("This walk ID is already in use. The existing track was left unchanged.");
+    }
+    throw serviceUnavailable("Could not reserve a track name. Please try again.");
+  });
 }
 
 /** One info station at a point (a valid seed: no challenge, no points, shown as a pin). */

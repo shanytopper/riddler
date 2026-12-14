@@ -61,6 +61,7 @@ export interface EditArrival {
 }
 export interface EditStation {
   id: string;
+  authoringNotes?: string;
   title: Loc;
   intro?: Array<{ type: string; text?: Loc; caption?: Loc; mediaId?: string }>;
   arrival: EditArrival;
@@ -72,6 +73,7 @@ export interface EditStation {
 }
 /** A leg's start or finish point: a pin with an optional one-line note, no arrival step. */
 export interface EditWaypoint {
+  authoringNotes?: string;
   location?: { lat: number; lng: number };
   note?: Loc;
 }

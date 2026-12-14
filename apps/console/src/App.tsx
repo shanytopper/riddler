@@ -4,6 +4,7 @@ import { api } from "./api.ts";
 import { Login } from "./pages/Login.tsx";
 import { TrackEditor } from "./pages/TrackEditor.tsx";
 import { TracksList } from "./pages/TracksList.tsx";
+import { Walk } from "./pages/Walk.tsx";
 
 export function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -37,6 +38,7 @@ export function App() {
       </div>
       <Routes>
         <Route path="/" element={<TracksList />} />
+        <Route path="/walk" element={<Walk />} />
         <Route path="/tracks/:id" element={<TrackEditor />} />
         <Route path="*" element={<TracksList />} />
       </Routes>

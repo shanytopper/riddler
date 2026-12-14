@@ -19,10 +19,11 @@ export interface TrackSummary {
   defaultLanguage: string;
   safetyNotes: TrackContent["safetyNotes"];
   /** Where the party meets: the first leg's `start`, absent when the first station is the meeting point. */
-  start?: Waypoint;
+  start?: Omit<Waypoint, "authoringNotes">;
 }
 
 export function summarize(content: TrackContent): TrackSummary {
+  const start = content.legs[0].start;
   const cover = content.coverMediaId
     ? (content.media.find((m) => m.id === content.coverMediaId) ?? null)
     : null;
@@ -38,6 +39,8 @@ export function summarize(content: TrackContent): TrackSummary {
     languages: [...content.languages],
     defaultLanguage: content.defaultLanguage,
     safetyNotes: content.safetyNotes,
-    start: content.legs[0].start,
+    start: start
+      ? { location: start.location, imagePosition: start.imagePosition, note: start.note }
+      : undefined,
   };
 }

@@ -2,6 +2,7 @@ import type { EditWaypoint } from "../model.ts";
 import { blankWaypoint } from "../model.ts";
 import { LocalizedField } from "./LocalizedField.tsx";
 import { StationMap, type ContextPin } from "./StationMap.tsx";
+import { FieldNote } from "./FieldNote.tsx";
 
 interface Props {
   kind: "start" | "end";
@@ -68,6 +69,10 @@ export function WaypointEditor({
 
       {waypoint ? (
         <>
+          <FieldNote
+            value={waypoint.authoringNotes}
+            onChange={(value) => onChange({ ...waypoint, authoringNotes: value })}
+          />
           {sameAsStart ? (
             <label
               className="actions"

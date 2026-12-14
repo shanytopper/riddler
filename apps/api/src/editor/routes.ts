@@ -12,6 +12,7 @@ import type { Storage } from "../storage.ts";
 import { CONSOLE_COOKIE, checkPassword, issueToken, verifyToken } from "./auth.ts";
 import {
   createTrack,
+  createWalkDraft,
   getDraft,
   listEditorTracks,
   operatorTenantId,
@@ -78,6 +79,13 @@ export async function registerConsole(app: FastifyInstance, deps: ConsoleDeps): 
     // from the client.
     const tenantId = await operatorTenantId(deps.db);
     return createTrack(deps.db, tenantId, name);
+  });
+
+  app.post("/console-api/walks", async (request) => {
+    requireAuth(request);
+    const body = (request.body ?? {}) as { content?: unknown };
+    if (body.content === undefined) throw badRequest("body.content is required");
+    return createWalkDraft(deps.db, await operatorTenantId(deps.db), body.content);
   });
 
   app.get("/console-api/tracks/:trackId", async (request) => {

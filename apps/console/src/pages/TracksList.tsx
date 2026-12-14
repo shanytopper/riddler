@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type EditorTrack } from "../api.ts";
+import { hasWalk } from "../walk/storage.ts";
 
 export function TracksList() {
   const navigate = useNavigate();
@@ -32,6 +33,29 @@ export function TracksList() {
     <div className="wrap">
       <h1>Tracks</h1>
       <p className="muted">Edit a track's content and publish a new version.</p>
+
+      <Link to="/walk" className="walk-entry">
+        <svg
+          viewBox="0 0 48 48"
+          width="48"
+          height="48"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2.3"
+          strokeLinecap="round"
+          aria-hidden="true"
+        >
+          <path d="M10 37h18c9 0 9-12 0-12H14C5 25 5 12 14 12h7" strokeDasharray="3 5" />
+          <circle cx="9" cy="37" r="4" fill="currentColor" />
+          <path d="M33 25s-9-9-9-15a9 9 0 0 1 18 0c0 6-9 15-9 15Z" />
+          <circle cx="33" cy="10" r="3" />
+        </svg>
+        <span>
+          <strong>{hasWalk() ? "Continue your walk" : "Walk a trail"}</strong>
+          <span>Save places on your phone as you explore.</span>
+        </span>
+        <span aria-hidden="true">→</span>
+      </Link>
 
       <div className="card">
         <label htmlFor="new-track">New track</label>

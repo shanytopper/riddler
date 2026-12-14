@@ -59,6 +59,11 @@ export async function buildBundle(options: BuildOptions): Promise<BuildResult> {
   const authored = report.doc as TrackContent;
   const content: TrackContent = structuredClone(authored);
   delete content.authoringNotes;
+  for (const leg of content.legs) {
+    if (leg.start) delete leg.start.authoringNotes;
+    if (leg.end) delete leg.end.authoringNotes;
+    for (const station of leg.stations) delete station.authoringNotes;
+  }
 
   if (fillQrTokens(content) && options.writeTokensBack !== false) {
     const updated = structuredClone(authored);

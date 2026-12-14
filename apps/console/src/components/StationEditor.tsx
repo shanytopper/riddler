@@ -4,6 +4,7 @@ import { RADIUS_DEFAULT, RADIUS_MAX, RADIUS_MIN, clampRadius, hasGps, setGps } f
 import { ChallengeEditor } from "./ChallengeEditor.tsx";
 import { LocalizedField } from "./LocalizedField.tsx";
 import { StationMap, type ContextPin } from "./StationMap.tsx";
+import { FieldNote } from "./FieldNote.tsx";
 
 interface Props {
   station: EditStation;
@@ -79,6 +80,14 @@ export function StationEditor({
       </summary>
 
       <div className="body">
+        <FieldNote
+          value={station.authoringNotes}
+          onChange={(value) =>
+            update((s) => {
+              s.authoringNotes = value;
+            })
+          }
+        />
         <LocalizedField
           label="Title"
           value={station.title}
