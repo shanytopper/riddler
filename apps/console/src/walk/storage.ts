@@ -22,6 +22,7 @@ export function readWalk(store: Storage = localStorage): FieldWalk | null {
     typeof walk.id !== "string" ||
     typeof walk.legId !== "string" ||
     typeof walk.name !== "string" ||
+    (walk.route !== undefined && walk.route !== "loop" && walk.route !== "point-to-point") ||
     !Array.isArray(walk.points) ||
     !walk.points.every(isStop)
   ) {

@@ -2,6 +2,7 @@ import type { Station, TrackContent } from "@riddles/bundle-schema";
 import { validLocation, type Fix } from "./location.ts";
 
 export type Kind = "start" | "station" | "end";
+export type RouteType = "loop" | "point-to-point";
 export interface Stop extends Fix {
   id: string;
   kind: Kind;
@@ -11,6 +12,8 @@ export interface FieldWalk {
   id: string;
   legId: string;
   name: string;
+  /** Absent until chosen, including when resuming a walk from the original wizard. */
+  route?: RouteType;
   points: Stop[];
 }
 
@@ -20,6 +23,7 @@ export function newWalk(): FieldWalk {
 
 export function addPoint(walk: FieldWalk, kind: Kind, fix: Fix): FieldWalk {
   if (!validLocation(fix.lat, fix.lng)) throw new Error("Check your coordinates.");
+  if (kind === "end" && walk.route === "loop") throw new Error("A loop finishes at its start.");
   if (kind !== "station" && walk.points.some((p) => p.kind === kind))
     throw new Error("Move the existing point instead.");
   const point: Stop = {
@@ -76,9 +80,30 @@ export function pointName(point: Stop & { label: string }) {
   return `Station ${point.label}`;
 }
 
+/** Keep captured pins intact across switches. Only the path repeats a loop's start. */
+export function walkRoute(walk: FieldWalk) {
+  const loop = walk.route === "loop";
+  const pins = labelPoints(walk.points.filter((p) => !loop || p.kind !== "end"));
+  const start = pins[0];
+  const finish = loop ? start : pins.at(-1);
+  const endPin = walk.points.find((p) => p.kind === "end");
+  // A previously placed finish can be restored, kept as a station or explicitly removed.
+  const heldFinish =
+    loop && endPin && (start?.lat !== endPin.lat || start?.lng !== endPin.lng) ? endPin : undefined;
+  // The player treats endpoints less than one metre apart as a loop.
+  const needsFinish = Boolean(
+    walk.route === "point-to-point" && start && finish && distance(start, finish) < 1,
+  );
+  const path = loop && start && pins.length > 1 ? [...pins, start] : pins;
+  return { pins, start, finish, heldFinish, needsFinish, path };
+}
+
 export function checkWalk(walk: FieldWalk): string | null {
   if (!walk.points.some((p) => p.kind === "station"))
     return "Add a station before creating a draft.";
+  const { heldFinish, needsFinish } = walkRoute(walk);
+  if (heldFinish) return "Choose what to do with the previous finish pin.";
+  if (needsFinish) return "Choose a different finish or switch to a loop.";
   if (!walk.name.trim()) return "Give your trail a name.";
   for (const p of labelPoints(walk.points)) {
     if (!validLocation(p.lat, p.lng)) return `Check the location of ${pointName(p)}.`;
@@ -96,7 +121,7 @@ const placement = ({ lat, lng, notes }: Stop) => ({
 export function toDraft(walk: FieldWalk): TrackContent {
   const issue = checkWalk(walk);
   if (issue) throw new Error(issue);
-  const points = labelPoints(walk.points);
+  const { pins: points, path } = walkRoute(walk);
   const stations = points
     .filter((p) => p.kind === "station")
     .map((p): Station => {
@@ -111,10 +136,16 @@ export function toDraft(walk: FieldWalk): TrackContent {
         points: 0,
       };
     });
-  const start = points.find((p) => p.kind === "start");
-  const end = points.find((p) => p.kind === "end");
+  const start = walk.points.find((p) => p.kind === "start");
+  const end = walk.points.find((p) => p.kind === "end");
+  // The editor links equal start and finish waypoints. Copy coordinates only, so the
+  // station's own private note never becomes a second note on either waypoint.
+  const origin = points[0]!;
+  const shared = walk.route === "loop" ? { ...origin, notes: "" } : undefined;
+  const startPoint = start ?? shared;
+  const endPoint = end ?? shared;
   const name = walk.name.trim();
-  const distanceMeters = lengthMetres(points);
+  const distanceMeters = lengthMetres(path);
   const lats = points.map((p) => p.lat);
   const lngs = points.map((p) => p.lng);
   return {
@@ -155,8 +186,8 @@ export function toDraft(walk: FieldWalk): TrackContent {
           maxZoom: 18,
         },
         stations: stations as [Station, ...Station[]],
-        ...(start ? { start: placement(start) } : {}),
-        ...(end ? { end: placement(end) } : {}),
+        ...(startPoint ? { start: placement(startPoint) } : {}),
+        ...(endPoint ? { end: placement(endPoint) } : {}),
       },
     ],
   };

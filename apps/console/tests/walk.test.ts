@@ -9,11 +9,19 @@ import {
   moveStation,
   newWalk,
   toDraft,
+  walkRoute,
+  type FieldWalk,
+  type RouteType,
 } from "../src/walk/model.ts";
 import { readWalk, writeWalk } from "../src/walk/storage.ts";
 
 const first = { lat: 32.5, lng: 34.8, accuracy: 8 };
 const second = { lat: 32.501, lng: 34.8, accuracy: null };
+
+function namedWalk(route: RouteType): FieldWalk {
+  return { ...newWalk(), route, name: "Canal path" };
+}
+
 function storage() {
   const map = new Map<string, string>();
   return {
@@ -102,4 +110,106 @@ test("an unfinished field walk is recoverable even before it can be sent", () =>
   writeWalk(walk, null, store);
   assert.equal(readWalk(store), null);
   assert.throws(() => addPoint(walk, "station", { ...first, lng: NaN }), /coordinates/);
+});
+
+test("resuming a legacy walk leaves the stored JSON untouched until the operator chooses a route", () => {
+  const store = storage();
+  const key = "riddles.operator.walk.v1";
+  const legacy = addPoint(newWalk(), "station", first);
+  legacy.points[0]!.notes = "Look for the sundial";
+  const raw = JSON.stringify(legacy);
+  store.setItem(key, raw);
+  const resumed = readWalk(store)!;
+  assert.equal(resumed.route, undefined);
+  assert.equal(JSON.stringify(resumed), raw);
+  assert.equal(store.getItem(key), raw);
+  writeWalk(resumed, { ...resumed, route: "loop" }, store);
+  assert.deepEqual(readWalk(store), { ...legacy, route: "loop" });
+  store.setItem(key, JSON.stringify({ ...legacy, route: "unknown" }));
+  assert.throws(() => readWalk(store), /Unreadable/);
+});
+
+test("a loop returns to the first station, including after reordering, without copying its note", () => {
+  let walk = addPoint(namedWalk("loop"), "station", first);
+  walk.points[0]!.notes = "First clue";
+  walk = addPoint(walk, "station", second);
+  walk.points[1]!.notes = "Second clue";
+  const { pins, path } = walkRoute(walk);
+  assert.equal(pins.length, 2);
+  assert.deepEqual(path, [pins[0], pins[1], pins[0]]);
+  assert.equal(lengthMetres(path), 222);
+  const doc = toDraft(walk);
+  assert.deepEqual(validateDocument("content", doc).schema, []);
+  assert.equal(doc.estimate.distanceMeters, 222);
+  const leg = doc.legs[0];
+  assert.equal(leg.stations.length, 2);
+  assert.deepEqual(leg.start, { location: leg.stations[0].location });
+  assert.deepEqual(leg.end, leg.start);
+  assert.equal(leg.stations[0].authoringNotes, "First clue");
+  const reordered = moveStation(walk, pins[1]!.id, -1);
+  const revised = toDraft(reordered).legs[0];
+  assert.deepEqual(revised.start, { location: { lat: second.lat, lng: second.lng } });
+  assert.deepEqual(revised.end, revised.start);
+  assert.equal(revised.stations[0].authoringNotes, "Second clue");
+  assert.equal(walkRoute(reordered).path.at(-1)?.id, pins[1]!.id);
+});
+
+test("a separate loop start anchors both waypoints and keeps its own note", () => {
+  let walk = addPoint(namedWalk("loop"), "start", first);
+  walk.points[0]!.notes = "Meet at the gate";
+  walk = addPoint(walk, "station", second);
+  assert.throws(() => addPoint(walk, "end", second), /loop/);
+  const doc = toDraft(walk);
+  const leg = doc.legs[0];
+  assert.equal(leg.stations.length, 1);
+  assert.equal(leg.start?.authoringNotes, "Meet at the gate");
+  assert.deepEqual(leg.start?.location, { lat: first.lat, lng: first.lng });
+  assert.deepEqual(leg.end, { location: leg.start!.location });
+  assert.equal(doc.estimate.distanceMeters, 222);
+  assert.deepEqual(doc, toDraft(structuredClone(walk)));
+});
+
+test("point-to-point needs distinct endpoints and can use the first and last stations", () => {
+  const walk = addPoint(namedWalk("point-to-point"), "station", first);
+  assert.equal(walkRoute(walk).needsFinish, true);
+  assert.throws(() => toDraft(walk), /finish/);
+  const nearby = addPoint(walk, "end", { ...first, lat: first.lat + 0.000005 });
+  assert.equal(walkRoute(nearby).needsFinish, true);
+  const open = addPoint(walk, "station", second);
+  const { pins, path, needsFinish } = walkRoute(open);
+  assert.equal(needsFinish, false);
+  assert.deepEqual(path, pins);
+  const doc = toDraft(open);
+  assert.equal(doc.estimate.distanceMeters, 111);
+  assert.equal(doc.legs[0].start, undefined);
+  assert.equal(doc.legs[0].end, undefined);
+});
+
+test("a separate finish and its note survive switching to a loop, reloading and switching back", () => {
+  const store = storage();
+  const open = addPoint(addPoint(namedWalk("point-to-point"), "station", first), "end", second);
+  open.points[1]!.notes = "Old mill";
+  const original = toDraft(open);
+  writeWalk(null, { ...open, route: "loop" }, store);
+  const loop = readWalk(store)!;
+  const { pins, path, heldFinish } = walkRoute(loop);
+  assert.equal(pins.length, 1);
+  assert.deepEqual(path, pins);
+  assert.deepEqual(heldFinish, open.points[1]);
+  assert.throws(() => toDraft(loop), /previous finish/);
+  writeWalk(loop, { ...loop, route: "point-to-point" }, store);
+  assert.deepEqual(toDraft(readWalk(store)!), original);
+  assert.equal(original.legs[0].end?.authoringNotes, "Old mill");
+});
+
+test("an existing finish at the loop start retains its own note without a second marker", () => {
+  const walk = addPoint(addPoint(namedWalk("point-to-point"), "station", first), "end", first);
+  walk.points[1]!.notes = "Collect the key";
+  const loop = { ...walk, route: "loop" as const };
+  assert.equal(walkRoute(loop).heldFinish, undefined);
+  assert.equal(walkRoute(loop).pins.length, 1);
+  const leg = toDraft(loop).legs[0];
+  assert.equal(leg.end?.authoringNotes, "Collect the key");
+  assert.equal(leg.start?.authoringNotes, undefined);
+  assert.equal(leg.stations[0].authoringNotes, undefined);
 });

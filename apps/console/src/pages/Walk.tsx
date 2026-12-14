@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api } from "../api.ts";
 import { WalkMap } from "../components/WalkMap.tsx";
+import { RouteSketch, WalkRoute } from "../components/WalkRoute.tsx";
 import { locate, validLocation, type Fix } from "../walk/location.ts";
 import {
   addPoint,
   checkWalk,
-  labelPoints,
   lengthMetres,
   moveStation,
   newWalk,
   pointName,
   toDraft,
+  walkRoute,
   type FieldWalk,
   type Kind,
+  type RouteType,
   type Stop,
 } from "../walk/model.ts";
 import { readWalk, writeWalk } from "../walk/storage.ts";
@@ -61,7 +63,6 @@ function Crosshair() {
 }
 
 export function Walk() {
-  const navigate = useNavigate();
   const [initial] = useState(initialWalk);
   const [walk, setWalk] = useState<FieldWalk>(() => initial.walk ?? newWalk());
   const persisted = useRef(initial.walk);
@@ -69,6 +70,7 @@ export function Walk() {
   const [adjust, setAdjust] = useState(false);
   const [capture, setCapture] = useState<Capture | null>(null);
   const [review, setReview] = useState(false);
+  const [complete, setComplete] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [saveIssue, setSaveIssue] = useState<"auth" | "conflict" | null>(null);
@@ -88,10 +90,13 @@ export function Walk() {
     };
   }, []);
 
-  const pins = labelPoints(walk.points);
+  const { pins, path, start, finish, heldFinish, needsFinish } = walkRoute(walk);
   const active = pins.find((p) => p.id === selected);
   const stations = pins.filter((p) => p.kind === "station");
-  const blocked = saving || !!capture || review;
+  const loop = walk.route === "loop";
+  const checking = review && !active && !capture;
+  const stationCount = `${stations.length} ${stations.length === 1 ? "station" : "stations"}`;
+  const length = formatLength(lengthMetres(path));
   const stationIndex = stations.findIndex((p) => p.id === selected);
   const saved = persisted.current !== null && !storageError;
   const showTop = () => heading.current?.scrollIntoView({ block: "start" });
@@ -101,6 +106,34 @@ export function Walk() {
     setAdjust(false);
     setError("");
     showTop();
+  }
+
+  function chooseRoute(route: RouteType) {
+    if (walk.route === route || saving) return;
+    // A pending fix belongs to the old route, especially a separate finish.
+    if (capture?.mode === "locating" || capture?.kind === "end") cancelCapture();
+    if (active?.kind === "end") select(null);
+    commit({ ...walk, route });
+  }
+
+  function finishWalk() {
+    if (!walk.name.trim()) {
+      const date = new Date().toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      });
+      commit({ ...walk, name: `Trail · ${date}` });
+    }
+    select(null);
+    setReview(true);
+  }
+
+  function keepWalking() {
+    cancelCapture();
+    setReview(false);
+    setSaveIssue(null);
+    select(null);
   }
 
   function commit(next: FieldWalk) {
@@ -123,16 +156,25 @@ export function Walk() {
     commit({ ...walk, points: walk.points.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
   }
 
+  function removePin(pin: Stop, name: string) {
+    if (!window.confirm(`Remove ${name} and its note?`)) return;
+    commit({ ...walk, points: walk.points.filter((p) => p.id !== pin.id) });
+    if (pin.kind === "station" && stations.length === 1) keepWalking();
+    else select(null);
+  }
+
   function place(target: Target, fix: Fix) {
     if (!validLocation(fix.lat, fix.lng)) return;
     setCapture(null);
     if (target.replace) {
       updateStop(target.replace, fix);
-      select(target.replace);
+      select(review && !active ? null : target.replace);
     } else {
       const next = addPoint(walk, target.kind, fix);
       commit(next);
-      select(next.points.find((p) => !walk.points.some((old) => old.id === p.id))!.id);
+      select(
+        review ? null : next.points.find((p) => !walk.points.some((old) => old.id === p.id))!.id,
+      );
     }
   }
 
@@ -174,8 +216,7 @@ export function Walk() {
       persisted.current = null;
       setWalk(newWalk());
       setStorageError("");
-      select(null);
-      setReview(false);
+      keepWalking();
     } catch {
       setError("The copy in this browser changed. Reload before discarding it.");
     }
@@ -196,10 +237,16 @@ export function Walk() {
       if (trackId !== walk.id) throw new Error("Draft not confirmed.");
       try {
         writeWalk(persisted.current, null);
+        persisted.current = null;
+        setStorageError("");
       } catch {
         // Preserve changes made on another tab even if the server accepted our snapshot.
+        setStorageError(
+          "A separate copy is still on this device. Check it before starting another walk.",
+        );
       }
-      navigate(`/tracks/${trackId}`, { replace: true });
+      setComplete(true);
+      showTop();
     } catch (e) {
       if (api.isApiError(e) && e.status === 401) {
         setSaveIssue("auth");
@@ -229,31 +276,100 @@ export function Walk() {
       </div>
     );
 
+  if (complete)
+    return (
+      <main className="walk wrap" ref={heading}>
+        <section className="walk-success walk-panel">
+          <svg width="60" height="60" viewBox="0 0 60 60" aria-hidden="true">
+            <circle cx="30" cy="30" r="30" fill="#e4f2e6" />
+            <path
+              d="M17 30l9 9 17-19"
+              stroke="#1f5e3b"
+              fill="none"
+              strokeWidth="4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <h1 role="status">Draft saved</h1>
+          <strong dir="auto">{walk.name.trim()}</strong>
+          <p className="muted">
+            {loop ? "Loop" : "Point to point"} · {stationCount} · {length}
+          </p>
+          <p>
+            Your pins and private notes are in Tracks. You can add riddles later. Players can’t see
+            this draft.
+          </p>
+          {storageError && (
+            <p role="alert" className="banner warn">
+              {storageError}
+            </p>
+          )}
+          <Link className="walk-link" to="/" replace>
+            Back to tracks
+          </Link>
+          <Link to={`/tracks/${walk.id}`} replace>
+            Open draft in editor
+          </Link>
+        </section>
+      </main>
+    );
+
+  const routeControl = <WalkRoute route={walk.route} onChoose={chooseRoute} disabled={saving} />;
+  const nav = (
+    <div className="walk-between walk-nav">
+      {review ? (
+        <button className="ghost" disabled={saving} onClick={keepWalking}>
+          ← Keep walking
+        </button>
+      ) : (
+        <Link to="/">← Tracks</Link>
+      )}
+      <span className="walk-status" role="status">
+        {!online && "Offline · "}
+        {storageError ? "Unsaved changes" : saved ? "Saved on this device" : ""}
+      </span>
+    </div>
+  );
+
+  if (!walk.route)
+    return (
+      <main className="walk wrap" ref={heading}>
+        {nav}
+        <section className="walk-intro">
+          <p className="walk-kicker">Walk a trail</p>
+          <h1>Where will the trail end?</h1>
+          <p className="muted">You can change this at any time.</p>
+          {routeControl}
+          {walk.points.length > 0 && (
+            <p className="muted">Your saved pins and notes are still here.</p>
+          )}
+        </section>
+      </main>
+    );
+
+  const endpointName = (point: typeof start) =>
+    !point
+      ? "First station"
+      : point.kind === "station"
+        ? pointName(point)
+        : `${pointName(point)} pin`;
+  const issue = checking ? checkWalk(walk) : null;
+  const moveFinish = needsFinish && finish?.kind === "end";
+
   return (
     <main className="walk wrap" ref={heading}>
-      <div className="walk-between">
-        <Link to="/">← Tracks</Link>
-        <span className="walk-status" role="status">
-          {!online ? "Offline · " : ""}
-          {storageError ? "Unsaved changes" : saved ? "Saved on this device" : "On this device"}
-        </span>
-      </div>
-      <div className="walk-between walk-heading">
-        <h1>{review ? "Review your walk" : "Walk a trail"}</h1>
-        {!blocked && stations.length > 0 && (
-          <button
-            type="button"
-            className="walk-review"
-            onClick={() => {
-              select(null);
-              setReview(true);
-            }}
-          >
-            Create draft
-          </button>
+      {nav}
+      <div className="walk-heading">
+        <h1>{checking ? "Finish your walk" : review ? "Edit stop" : "Walk a trail"}</h1>
+        {pins.length > 0 && (
+          <span className="walk-stats">
+            {stationCount}
+            {path.length > 1 && <> · {length}</>}
+          </span>
         )}
       </div>
-
+      {routeControl}
       {storageError && (
         <div className="banner err" role="alert">
           {storageError}
@@ -261,19 +377,40 @@ export function Walk() {
       )}
       {!online && (
         <div className="banner warn">
-          You can still drop pins. Keep this page open. Reconnect to load maps and send your draft.
+          Keep this page open. You can still drop pins. Reconnect to save your draft.
         </div>
       )}
 
-      {pins.length > 0 && (
-        <div className="walk-stats">
-          <strong>
-            {stations.length} {stations.length === 1 ? "station" : "stations"}
-          </strong>
-          {pins.length > 1 && (
-            <span>{formatLength(lengthMetres(walk.points))} in straight lines</span>
-          )}
+      {checking && (
+        <div className="walk-name">
+          <label htmlFor="walk-name">Trail name</label>
+          <input
+            id="walk-name"
+            dir="auto"
+            type="text"
+            placeholder="Name your trail"
+            value={walk.name}
+            disabled={saving}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => commit({ ...walk, name: e.currentTarget.value })}
+          />
         </div>
+      )}
+
+      {heldFinish && !capture && (
+        <section className="banner warn">
+          <strong>You have a separate finish pin</strong>
+          <p>
+            Switch back to point to point to restore it, or choose what to do with it on this loop.
+          </p>
+          {heldFinish.notes && <p dir="auto">{heldFinish.notes}</p>}
+          <div className="walk-buttons">
+            <button onClick={() => updateStop(heldFinish.id, { kind: "station" })}>
+              Keep as station
+            </button>
+            <button onClick={() => removePin(heldFinish, "the previous finish")}>Remove pin</button>
+          </div>
+        </section>
       )}
 
       {capture && (
@@ -318,48 +455,30 @@ export function Walk() {
       )}
 
       {!pins.length && !capture && (
-        <div className="walk-empty">
-          <svg viewBox="0 0 320 138" fill="none" aria-hidden="true">
-            <path
-              d="M-10 30Q24 7 79 27T159 22T283 25T340 8M-15 47Q20 22 73 42T163 38T275 40T349 20M-5 102Q35 85 88 110T168 110T260 108T340 86M-5 119Q30 102 79 125T175 125T268 122T340 104"
-              stroke="#c3d9c8"
-              strokeWidth="1.3"
-            />
-            <path
-              d="M64 97C107 106 90 40 139 57S205 125 255 62"
-              stroke="#19583c"
-              strokeDasharray="5 7"
-              strokeLinecap="round"
-              strokeWidth="3"
-            />
-            <circle cx="64" cy="97" r="9" fill="#19583c" stroke="white" strokeWidth="3" />
-            <circle cx="139" cy="57" r="8" fill="#19583c" stroke="white" strokeWidth="3" />
-            <path
-              d="M255 66c-6-8-20-21-20-33a20 20 0 1 1 40 0c0 12-14 25-20 33Z"
-              fill="#b15c10"
-              stroke="white"
-              strokeWidth="3"
-            />
-            <circle cx="255" cy="33" r="7" fill="white" />
-          </svg>
-          <h2>Stand at your first stop</h2>
+        <section className="walk-empty">
+          <RouteSketch loop={loop} />
+          <h2>Stand at your first station</h2>
           <p>
-            Drop a pin and jot down what you notice. Your phone checks your location only when you
-            ask.
+            {loop
+              ? "This will be the start and finish of your loop."
+              : "Your first station is the start. Your last station will be the finish."}
           </p>
-          <p className="small muted">Pins stay in this browser until you create a draft.</p>
-        </div>
+          <button className="ghost" onClick={() => void mark({ kind: "start" })}>
+            Mark a separate start here
+          </button>
+        </section>
       )}
 
       {pins.length > 0 && (
         <WalkMap
           pins={pins}
+          path={path}
           activeId={active?.id ?? null}
           onSelect={(id) => {
-            if (!blocked) select(id);
+            if (!saving && !capture) select(id);
           }}
           onMove={
-            adjust && active && !blocked
+            adjust && active && !capture
               ? (lat, lng) => {
                   if (validLocation(lat, lng)) updateStop(active.id, { lat, lng, accuracy: null });
                 }
@@ -368,20 +487,16 @@ export function Walk() {
         />
       )}
 
-      {active && !blocked && (
-        <section className="walk-panel">
+      {active && !capture && (
+        <section className="walk-panel walk-edit" key={active.id}>
           <div className="walk-between">
             <h2>{pointName(active)}</h2>
             <button className="ghost" onClick={() => select(null)}>
-              Done
+              {review ? "Back to review" : "Done with pin"}
             </button>
           </div>
-          <p className="muted small">
-            {accuracyText(active.accuracy)} · {active.lat.toFixed(6)}, {active.lng.toFixed(6)}
-          </p>
           <label htmlFor="pin-note">Private note (optional)</label>
           <textarea
-            key={active.id}
             id="pin-note"
             dir="auto"
             maxLength={500}
@@ -390,75 +505,186 @@ export function Walk() {
             placeholder="What caught your eye here?"
             onChange={(e) => updateStop(active.id, { notes: e.currentTarget.value })}
           />
-          <div className="walk-buttons">
-            <button onClick={() => setAdjust(!adjust)} aria-expanded={adjust}>
-              {adjust ? "Lock pin" : "Adjust pin"}
-            </button>
-            <button onClick={() => void mark({ kind: active.kind, replace: active.id })}>
-              Use current location
-            </button>
-          </div>
-          {adjust && (
-            <div className="walk-adjust">
-              <p className="small">Drag the pin or tap the map. Changes save as you go.</p>
-              <Coordinates
-                key={`${active.id}-${active.lat}-${active.lng}`}
-                initial={active}
-                apply={(fix) => place({ kind: active.kind, replace: active.id }, fix)}
-              />
+          <details
+            onToggle={(e) => {
+              if (!e.currentTarget.open) setAdjust(false);
+            }}
+          >
+            <summary>
+              Pin options <span>{accuracyText(active.accuracy)}</span>
+            </summary>
+            <p className="muted small">
+              {active.lat.toFixed(6)}, {active.lng.toFixed(6)}
+            </p>
+            <div className="walk-buttons">
+              <button onClick={() => setAdjust(!adjust)} aria-expanded={adjust}>
+                {adjust ? "Lock pin" : "Adjust pin"}
+              </button>
+              <button onClick={() => void mark({ kind: active.kind, replace: active.id })}>
+                Use current location
+              </button>
             </div>
-          )}
-          <div className="walk-buttons">
-            {active.kind === "station" && stations.length > 1 && (
-              <>
-                <button
-                  disabled={stationIndex <= 0}
-                  onClick={() => commit(moveStation(walk, active.id, -1))}
-                >
-                  ↑ Earlier
-                </button>
-                <button
-                  disabled={stationIndex >= stations.length - 1}
-                  onClick={() => commit(moveStation(walk, active.id, 1))}
-                >
-                  ↓ Later
-                </button>
-              </>
+            {adjust && (
+              <div className="walk-adjust">
+                <p className="small">Drag the pin or tap the map. Changes save as you go.</p>
+                <Coordinates
+                  key={`${active.id}-${active.lat}-${active.lng}`}
+                  initial={active}
+                  apply={(fix) => place({ kind: active.kind, replace: active.id }, fix)}
+                />
+              </div>
             )}
-            <button
-              className="ghost walk-remove"
-              onClick={() => {
-                if (!window.confirm(`Remove ${pointName(active)} and its note?`)) return;
-                commit({ ...walk, points: walk.points.filter((p) => p.id !== active.id) });
-                select(null);
-              }}
-            >
-              Remove
-            </button>
-          </div>
+            <div className="walk-buttons">
+              {active.kind === "station" && stations.length > 1 && (
+                <>
+                  <button
+                    disabled={stationIndex <= 0}
+                    onClick={() => commit(moveStation(walk, active.id, -1))}
+                  >
+                    ↑ Earlier
+                  </button>
+                  <button
+                    disabled={stationIndex >= stations.length - 1}
+                    onClick={() => commit(moveStation(walk, active.id, 1))}
+                  >
+                    ↓ Later
+                  </button>
+                </>
+              )}
+              <button
+                className="ghost walk-remove"
+                onClick={() => removePin(active, pointName(active))}
+              >
+                Remove
+              </button>
+            </div>
+          </details>
         </section>
       )}
 
-      {review && (
-        <section className="walk-panel">
-          <label htmlFor="walk-name">Trail name</label>
-          <input
-            id="walk-name"
-            dir="auto"
-            type="text"
-            placeholder="Name your trail"
-            value={walk.name}
-            disabled={saving}
-            onChange={(e) => commit({ ...walk, name: e.currentTarget.value })}
-          />
-          <p>
-            Save these pins and private notes as an unpublished track. Open it in the editor to add
-            riddles later.
-          </p>
-          {error && (
+      {!capture && pins.length > 0 && (
+        <>
+          {!active && (
+            <section className="walk-endpoints">
+              <div className="walk-between">
+                <span>{loop ? "Start & finish" : "Start"}</span>
+                <strong>{endpointName(start)}</strong>
+              </div>
+              {!loop && (
+                <div className="walk-between">
+                  <span>Finish</span>
+                  <strong>
+                    {needsFinish && finish?.kind !== "end"
+                      ? "Choose a finish"
+                      : endpointName(finish)}
+                  </strong>
+                </div>
+              )}
+              {checking && needsFinish && (
+                <p className="walk-hint">
+                  {moveFinish
+                    ? "Your finish pin is at the start. Move it to another spot or switch to a loop."
+                    : "Mark a different finish here, keep walking to another station, or switch to a loop."}
+                </p>
+              )}
+              {(!checking || !needsFinish) && (
+                <p className="small muted">
+                  {loop && "The trail returns to the start. "}
+                  {path.length > 1 && "Distances are straight-line estimates."}
+                </p>
+              )}
+              <div className="walk-buttons">
+                {start?.kind !== "start" && (
+                  <button disabled={saving} onClick={() => void mark({ kind: "start" })}>
+                    Mark separate start
+                  </button>
+                )}
+                {!loop && (finish?.kind !== "end" || needsFinish) && (
+                  <button
+                    disabled={saving}
+                    onClick={() =>
+                      void mark({
+                        kind: "end",
+                        replace: finish?.kind === "end" ? finish.id : undefined,
+                      })
+                    }
+                  >
+                    {moveFinish ? "Move finish here" : "Mark finish here"}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+          <div className="walk-list">
+            <h2>Stops in order</h2>
+            {pins.map((p) => (
+              <button
+                key={p.id}
+                className="walk-row"
+                disabled={saving}
+                aria-pressed={p.id === selected}
+                onClick={() => select(p.id)}
+              >
+                <span className="walk-number">{p.label}</span>
+                <span>
+                  <strong>{pointName(p)}</strong>
+                  <span dir="auto">{p.notes.trim() || accuracyText(p.accuracy)}</span>
+                </span>
+                <span aria-hidden="true">›</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+      {error && !review && (
+        <p role="alert" className="banner err">
+          {error}
+        </p>
+      )}
+      {!capture && !review && (
+        <>
+          {!active && (
+            <button className="ghost walk-remove" onClick={discard}>
+              {walk.points.length ? "Discard walk" : "Start over"}
+            </button>
+          )}
+          <div className="walk-dock">
+            <button className="primary" onClick={() => void mark({ kind: "station" })}>
+              <Crosshair />
+              Drop station pin here
+            </button>
+            <div className="walk-dock-actions">
+              <button
+                className="ghost"
+                onClick={() => {
+                  setCapture({ mode: "manual", kind: "station" });
+                  showTop();
+                }}
+              >
+                Enter coordinates
+              </button>
+              {stations.length > 0 && (
+                <button className="walk-finish" onClick={finishWalk}>
+                  Finish walk <span aria-hidden="true">→</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {checking && (
+        <div className="walk-dock">
+          {error ? (
             <div className="banner err" role="alert">
               {error}
             </div>
+          ) : (
+            <p className="walk-save-hint" role="status">
+              {!online
+                ? "Reconnect to save. Your walk is still here."
+                : (issue ?? "Private draft · Add riddles later in Tracks.")}
+            </p>
           )}
           {saveIssue === "auth" && saved && (
             <button onClick={() => window.location.reload()}>Sign in again</button>
@@ -476,94 +702,14 @@ export function Walk() {
               </button>
             </div>
           )}
-          <div className="walk-buttons">
-            <button
-              disabled={saving}
-              onClick={() => {
-                setReview(false);
-                setSaveIssue(null);
-                setError("");
-              }}
-            >
-              Back to walk
-            </button>
-            <button
-              className="primary"
-              disabled={saving || !online || !!saveIssue}
-              onClick={() => void save()}
-            >
-              {saving ? "Saving…" : "Save draft"}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {!capture && pins.length > 0 && (
-        <div className="walk-list">
-          <h2>Stops in order</h2>
-          {pins.map((p) => (
-            <button
-              key={p.id}
-              className="walk-row"
-              disabled={saving}
-              aria-pressed={p.id === selected}
-              onClick={() => {
-                setReview(false);
-                setSaveIssue(null);
-                select(p.id);
-              }}
-            >
-              <span className="walk-number">{p.label}</span>
-              <span>
-                <strong>{pointName(p)}</strong>
-                <span dir="auto">{p.notes.trim() || accuracyText(p.accuracy)}</span>
-              </span>
-              <span aria-hidden="true">›</span>
-            </button>
-          ))}
+          <button
+            className="primary"
+            disabled={saving || !online || !!saveIssue || !!issue}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save draft"}
+          </button>
         </div>
-      )}
-
-      {!blocked && (
-        <>
-          <div className="walk-buttons walk-waypoints">
-            {!pins.some((p) => p.kind === "start") && (
-              <button onClick={() => void mark({ kind: "start" })}>Mark start here</button>
-            )}
-            {!pins.some((p) => p.kind === "end") && (
-              <button onClick={() => void mark({ kind: "end" })}>Mark finish here</button>
-            )}
-          </div>
-          <p className="small muted">
-            Separate start and finish pins are optional. Otherwise the first and last stations serve
-            as the endpoints.
-          </p>
-          {error && (
-            <p role="alert" className="banner err">
-              {error}
-            </p>
-          )}
-          {(pins.length > 0 || saved) && (
-            <button className="ghost walk-remove" onClick={discard}>
-              Discard walk
-            </button>
-          )}
-          <div className="walk-dock">
-            <button className="primary" onClick={() => void mark({ kind: "station" })}>
-              <Crosshair />
-              Drop station pin here
-            </button>
-            <button
-              className="ghost"
-              onClick={() => {
-                setCapture({ mode: "manual", kind: "station" });
-                showTop();
-              }}
-            >
-              Enter coordinates
-            </button>
-          </div>
-        </>
       )}
     </main>
   );

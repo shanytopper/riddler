@@ -14,6 +14,7 @@ export interface WalkPin {
 
 interface Props {
   pins: WalkPin[];
+  path: WalkPin[];
   activeId: string | null;
   onSelect: (id: string) => void;
   onMove?: (lat: number, lng: number) => void;
@@ -27,8 +28,10 @@ function fit(map: MlMap, pins: WalkPin[]) {
   if (bounds.getNorth() === bounds.getSouth() && bounds.getWest() === bounds.getEast()) {
     map.jumpTo({ center: [first.lng, first.lat], zoom: 17 });
   } else {
+    // Leave space for the route even when a phone is also showing the note editor.
+    const pad = Math.max(24, Math.min(54, Math.round(map.getContainer().clientHeight * 0.19)));
     map.fitBounds(bounds, {
-      padding: { left: 58, right: 58, top: 72, bottom: 54 },
+      padding: { left: 58, right: 58, top: pad + 8, bottom: pad },
       maxZoom: 18,
       duration: 0,
     });
@@ -64,7 +67,7 @@ function offsets(pins: WalkPin[]) {
 
 /** One map for a walk. Only the selected pin can move, and only while editing. */
 export function WalkMap(props: Props) {
-  const { pins, activeId, onMove } = props;
+  const { pins, path, activeId, onMove } = props;
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const markers = useRef(new Map<string, Marker>());
@@ -97,7 +100,7 @@ export function WalkMap(props: Props) {
     m.touchZoomRotate.disableRotation();
     map.current = m;
     m.on("style.load", () => {
-      m.addSource("walk", { type: "geojson", data: route(current.current.pins) });
+      m.addSource("walk", { type: "geojson", data: route(current.current.path) });
       m.addLayer({
         id: "walk-edge",
         type: "line",
@@ -129,7 +132,7 @@ export function WalkMap(props: Props) {
   }, []);
 
   // Keep the operator's zoom while typing or moving a pin. Refit on each new capture.
-  const geometry = JSON.stringify(pins, ["id", "label", "lat", "lng"]);
+  const geometry = JSON.stringify(path, ["id", "label", "lat", "lng"]);
   const editable = Boolean(onMove);
   useEffect(() => {
     const m = map.current;
@@ -170,7 +173,7 @@ export function WalkMap(props: Props) {
       marker.setDraggable(id === activeId && editable);
       marker.setOffset([shifts.get(id) ?? 0, 0]).setLngLat([lng, lat]);
     }
-    m.getSource<GeoJSONSource>("walk")?.setData(route(pins));
+    m.getSource<GeoJSONSource>("walk")?.setData(route(path));
     const selected = pins.find((p) => p.id === activeId);
     if (refit) fit(m, pins);
     else if (selected && !m.getBounds().contains([selected.lng, selected.lat])) {
