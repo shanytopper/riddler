@@ -11,6 +11,11 @@ coverage/
 /.cache/
 # local API data: PGlite database and object storage (apps/api)
 /apps/api/.data/
+# Private operator downloads and encrypted database backups
+riddles-*-????-??-??T??-??-??Z*.json
+riddles-v1-*.rdb
+riddles-v1-*.rdb.partial
+*.env
 
 # framework output (apps are added in later steps)
 .expo/

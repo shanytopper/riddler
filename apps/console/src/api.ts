@@ -1,4 +1,5 @@
 import type { TrackContent } from "@riddles/bundle-schema";
+import type { TrailArchive } from "./backup/archive.ts";
 
 /** Typed calls to the console API (same origin, cookie-authenticated). */
 
@@ -36,6 +37,12 @@ class ApiError extends Error {
   }
 }
 
+const changes = new EventTarget();
+export function onTrailChange(listener: () => void) {
+  changes.addEventListener("saved", listener);
+  return () => changes.removeEventListener("saved", listener);
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -54,6 +61,12 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
+async function save<T>(path: string, init: RequestInit) {
+  const result = await call<T>(path, init);
+  changes.dispatchEvent(new Event("saved"));
+  return result;
+}
+
 export const api = {
   isApiError: (error: unknown): error is ApiError => error instanceof ApiError,
   session: () => call<{ authed: boolean }>("/console-api/session"),
@@ -64,13 +77,20 @@ export const api = {
     }),
   logout: () => call<{ ok: true }>("/console-api/logout", { method: "POST" }),
   tracks: () => call<{ tracks: EditorTrack[] }>("/console-api/tracks").then((r) => r.tracks),
+  backup: (signal: AbortSignal) =>
+    call<TrailArchive>("/console-api/backups", { cache: "no-store", signal }),
+  importTrails: (archive: TrailArchive) =>
+    save<{ tracks: { trackId: string; slug: string }[] }>("/console-api/import", {
+      method: "POST",
+      body: JSON.stringify(archive),
+    }),
   createTrack: (name: string) =>
-    call<{ trackId: string; slug: string }>("/console-api/tracks", {
+    save<{ trackId: string; slug: string }>("/console-api/tracks", {
       method: "POST",
       body: JSON.stringify({ name }),
     }),
   saveWalk: (content: TrackContent) =>
-    call<{ trackId: string; slug: string }>("/console-api/walks", {
+    save<{ trackId: string; slug: string }>("/console-api/walks", {
       method: "POST",
       body: JSON.stringify({ content }),
     }),
@@ -79,7 +99,7 @@ export const api = {
       (r) => r.content,
     ),
   saveDraft: (id: string, content: TrackContent) =>
-    call<{ ok: true }>(`/console-api/tracks/${encodeURIComponent(id)}`, {
+    save<{ ok: true }>(`/console-api/tracks/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify({ content }),
     }),
@@ -88,7 +108,7 @@ export const api = {
       method: "POST",
     }),
   publish: (id: string) =>
-    call<{ version: number; warnings: Issue[] }>(
+    save<{ version: number; warnings: Issue[] }>(
       `/console-api/tracks/${encodeURIComponent(id)}/publish`,
       { method: "POST" },
     ),

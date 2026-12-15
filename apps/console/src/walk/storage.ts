@@ -13,21 +13,23 @@ function isStop(p: Stop) {
   );
 }
 
+export function isFieldWalk(value: unknown): value is FieldWalk {
+  const walk = value as Partial<FieldWalk> | null;
+  return (
+    typeof walk?.id === "string" &&
+    typeof walk.legId === "string" &&
+    typeof walk.name === "string" &&
+    (walk.route === undefined || walk.route === "loop" || walk.route === "point-to-point") &&
+    Array.isArray(walk.points) &&
+    walk.points.every(isStop)
+  );
+}
+
 export function readWalk(store: Storage = localStorage): FieldWalk | null {
   const raw = store.getItem(KEY);
   if (raw === null) return null;
-  const walk = JSON.parse(raw) as FieldWalk;
-  if (
-    !walk ||
-    typeof walk.id !== "string" ||
-    typeof walk.legId !== "string" ||
-    typeof walk.name !== "string" ||
-    (walk.route !== undefined && walk.route !== "loop" && walk.route !== "point-to-point") ||
-    !Array.isArray(walk.points) ||
-    !walk.points.every(isStop)
-  ) {
-    throw new Error("Unreadable local walk");
-  }
+  const walk: unknown = JSON.parse(raw);
+  if (!isFieldWalk(walk)) throw new Error("Unreadable local walk");
   return walk;
 }
 

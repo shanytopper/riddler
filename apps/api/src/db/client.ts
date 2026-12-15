@@ -38,6 +38,8 @@ function sslFor(url: string): { ssl?: boolean | { rejectUnauthorized: boolean } 
 export async function createDatabase(options?: {
   url?: string;
   dataDir?: string;
+  /** A backup reader must never initialize or change the source schema. */
+  skipSchema?: boolean;
 }): Promise<Database> {
   const url = options?.url ?? process.env.DATABASE_URL;
   if (url) {
@@ -48,7 +50,7 @@ export async function createDatabase(options?: {
     pool.on("error", (error) => {
       console.error("[db] idle connection error:", error.message);
     });
-    await pool.query(SCHEMA_SQL);
+    if (!options?.skipSchema) await pool.query(SCHEMA_SQL);
     return {
       db: drizzleNode(pool, { schema }) as unknown as Db,
       close: () => pool.end(),
@@ -56,7 +58,7 @@ export async function createDatabase(options?: {
   }
   if (options?.dataDir) mkdirSync(options.dataDir, { recursive: true });
   const client = new PGlite(options?.dataDir);
-  await client.exec(SCHEMA_SQL);
+  if (!options?.skipSchema) await client.exec(SCHEMA_SQL);
   return {
     db: drizzlePglite(client, { schema }),
     close: () => client.close(),

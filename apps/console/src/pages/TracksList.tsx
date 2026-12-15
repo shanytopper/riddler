@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, type EditorTrack } from "../api.ts";
+import type { BackupState } from "../backup/useTrailBackups.ts";
 import { hasWalk } from "../walk/storage.ts";
 
-export function TracksList() {
+export function TracksList({ backup }: { backup: BackupState }) {
   const navigate = useNavigate();
   const [tracks, setTracks] = useState<EditorTrack[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,8 +32,40 @@ export function TracksList() {
 
   return (
     <div className="wrap">
-      <h1>Tracks</h1>
-      <p className="muted">Edit a track's content and publish a new version.</p>
+      <div className="backup-line">
+        <h1>Tracks</h1>
+        <Link className="backup-link" to="/backups">
+          <svg
+            viewBox="0 0 24 24"
+            width="19"
+            height="19"
+            fill="none"
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="1.8"
+            aria-hidden="true"
+          >
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+          </svg>
+          Backups &amp; import
+        </Link>
+      </div>
+      {backup.problem ? (
+        <div className="banner warn" role="alert">
+          Automatic backup failed. <Link to="/backups">Check backups</Link>
+        </div>
+      ) : (
+        <div className="muted small" role="status">
+          {backup.paused
+            ? "Automatic backups paused on this device."
+            : backup.loading
+              ? "Checking backups…"
+              : backup.current?.trails.length
+                ? "Automatic copies stay in this browser, even after sign-out."
+                : "Save a trail to start automatic backups in this browser."}
+        </div>
+      )}
 
       <Link to="/walk" className="walk-entry">
         <svg
@@ -95,12 +128,21 @@ export function TracksList() {
               style={{
                 display: "flex",
                 alignItems: "center",
+                flexWrap: "wrap",
                 gap: 12,
                 textDecoration: "none",
                 color: "inherit",
               }}
             >
-              <strong style={{ flex: 1 }}>{track.name.en ?? track.name.he ?? track.slug}</strong>
+              <div style={{ flex: "1 1 130px", overflowWrap: "anywhere" }}>
+                <strong>
+                  <bdi>{track.name.en ?? track.name.he ?? track.slug}</bdi>
+                </strong>
+                {track.publishedVersion === null &&
+                  track.slug.endsWith("-copy-" + track.trackId.slice(-12)) && (
+                    <div className="small muted">Imported copy · {track.trackId.slice(-6)}</div>
+                  )}
+              </div>
               <span className="pill">
                 {track.publishedVersion ? `published v${track.publishedVersion}` : "unpublished"}
               </span>

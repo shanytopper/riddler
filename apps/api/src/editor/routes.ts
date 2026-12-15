@@ -20,6 +20,7 @@ import {
   saveDraft,
   validateDraft,
 } from "./drafts.ts";
+import { exportTrails, importTrails } from "./transfer.ts";
 
 export interface ConsoleDeps {
   db: Db;
@@ -70,6 +71,30 @@ export async function registerConsole(app: FastifyInstance, deps: ConsoleDeps): 
     requireAuth(request);
     return { tracks: await listEditorTracks(deps.db) };
   });
+
+  app.get("/console-api/backups", async (request, reply) => {
+    requireAuth(request);
+    reply.header("Cache-Control", "private, no-store");
+    return exportTrails(deps.db);
+  });
+
+  app.post(
+    "/console-api/import",
+    {
+      // Authenticate before buffering a potentially large upload.
+      onRequest: async (request) => requireAuth(request),
+      bodyLimit: 10 * 1024 * 1024,
+      errorHandler(error) {
+        // Forward parser errors as ApiErrors to the common error handler.
+        if (error.statusCode === 413)
+          throw new ApiError(413, "Import up to 10 MiB at a time. Try selecting fewer trails.");
+        if (error.statusCode === 400 || error.statusCode === 415)
+          throw badRequest("Choose a valid JSON trail backup.");
+        throw error;
+      },
+    },
+    async (request) => importTrails(deps.db, request.body),
+  );
 
   app.post("/console-api/tracks", async (request) => {
     requireAuth(request);
