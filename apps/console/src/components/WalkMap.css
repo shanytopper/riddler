@@ -10,6 +10,18 @@
 
 .walk-map-view {
   height: 100%;
+  container-type: size;
+}
+
+/* Keep zoom below Fit all and clear of the attribution in the compact walk editor. */
+.walk-map .maplibregl-ctrl-top-right {
+  top: 50px;
+}
+
+@container (height < 164px) {
+  .walk-map .maplibregl-ctrl-top-right {
+    display: none;
+  }
 }
 
 .walk-map button.walk-map-pin {

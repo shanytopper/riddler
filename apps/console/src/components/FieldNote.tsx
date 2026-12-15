@@ -1,3 +1,5 @@
+import { useState } from "react";
+
 export function FieldNote({
   value,
   onChange,
@@ -5,7 +7,14 @@ export function FieldNote({
   value?: string;
   onChange: (value: string) => void;
 }) {
-  if (value === undefined) return null;
+  const [editing, setEditing] = useState(false);
+  if (!value && !editing) {
+    return (
+      <button type="button" className="small ghost" onClick={() => setEditing(true)}>
+        Add field note
+      </button>
+    );
+  }
   return (
     <label className="field-note">
       Field note · hidden from players
@@ -13,7 +22,9 @@ export function FieldNote({
         dir="auto"
         maxLength={500}
         rows={2}
-        value={value}
+        autoFocus={editing}
+        value={value ?? ""}
+        onFocus={() => setEditing(true)}
         onChange={(e) => onChange(e.currentTarget.value)}
       />
     </label>

@@ -10,6 +10,7 @@ import {
   rememberBasemap,
   type Basemap,
 } from "../map.ts";
+import { validLocation } from "../walk/location.ts";
 
 export interface ContextPin {
   id: string;
@@ -110,12 +111,26 @@ function pinElement(label: string, current: boolean): HTMLDivElement {
  * the other points show faint for orientation. Dragging, clicking the map, or typing coordinates
  * moves the pin. With gps arrival on, the arrival radius is drawn as a translucent circle around it.
  */
-export function StationMap({ label, location, context, radiusMeters, disabled, onMove }: Props) {
+export function StationMap(props: Props) {
+  // Coordinate fields can temporarily contain out-of-range values during manual edits.
+  if (!validLocation(props.location.lat, props.location.lng)) {
+    return (
+      <p className="small muted" role="status">
+        Enter a latitude from -90 to 90 and a longitude from -180 to 180 to show the map.
+      </p>
+    );
+  }
+  return <PositionMap {...props} />;
+}
+
+function PositionMap({ label, location, context, radiusMeters, disabled, onMove }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const marker = useRef<Marker | null>(null);
   const contextMarkers = useRef<Map<string, Marker>>(new Map());
   const [basemap, setBasemap] = useState<Basemap>(getLastBasemap);
+  const [unavailable, setUnavailable] = useState(false);
+  const [tileError, setTileError] = useState(false);
   // Keep the latest onMove and disabled flag without re-creating the map.
   const moveRef = useRef(onMove);
   moveRef.current = onMove;
@@ -130,11 +145,30 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
 
   useEffect(() => {
     if (!container.current || map.current) return;
-    const m = new MlMap({
-      container: container.current,
-      style: consoleStyle(getLastBasemap()),
-      center: [location.lng, location.lat],
-      zoom: 15,
+    let m: MlMap;
+    try {
+      m = new MlMap({
+        container: container.current,
+        style: consoleStyle(getLastBasemap()),
+        center: [location.lng, location.lat],
+        zoom: 15,
+        cooperativeGestures: true,
+        doubleClickZoom: false,
+        renderWorldCopies: false,
+      });
+    } catch {
+      setUnavailable(true);
+      return;
+    }
+    // MapLibre may return before creating its style if WebGL initialization failed.
+    if (!m.style) {
+      setUnavailable(true);
+      return;
+    }
+    m.on("error", () => setTileError(true));
+    m.on("sourcedata", (e) => {
+      if (e.sourceId === "base" && e.isSourceLoaded && e.tile?.state === "loaded")
+        setTileError(false);
     });
     m.addControl(new NavigationControl({ showCompass: false }), "top-right");
 
@@ -151,13 +185,16 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
       .addTo(m);
     mk.on("dragend", () => {
       const at = mk.getLngLat();
-      moveRef.current(at.lat, at.lng);
+      if (!disabledRef.current && validLocation(at.lat, at.lng)) moveRef.current(at.lat, at.lng);
+      else mk.setLngLat(circleRef.current.at);
     });
     marker.current = mk;
 
-    // Click on the map to move the pin there too (unless the map is read-only).
+    // Tapping a marker or a control must never reposition this point.
     m.on("click", (e) => {
-      if (!disabledRef.current) moveRef.current(e.lngLat.lat, e.lngLat.lng);
+      if (disabledRef.current || e.originalEvent.target !== m.getCanvas()) return;
+      const { lat, lng } = e.lngLat;
+      if (validLocation(lat, lng)) moveRef.current(lat, lng);
     });
 
     map.current = m;
@@ -212,6 +249,7 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
     const live = contextMarkers.current;
     const seen = new Set<string>();
     for (const pin of context) {
+      if (!validLocation(pin.lat, pin.lng)) continue;
       seen.add(pin.id);
       let mk = live.get(pin.id);
       if (!mk) {
@@ -246,21 +284,38 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
   // Drop the pin where the operator is standing — the natural way to mark a station on site.
   const [locating, setLocating] = useState(false);
   const [locateError, setLocateError] = useState<string | null>(null);
+  // Ignore a late GPS result after a manual move, a locked finish or a change of selection.
+  const gpsRequest = useRef(0);
+  useEffect(() => {
+    setLocating(false);
+    setLocateError(null);
+    return () => {
+      gpsRequest.current++;
+    };
+  }, [location.lat, location.lng, disabled]);
+
   const useMyLocation = () => {
-    if (!("geolocation" in navigator)) {
+    if (!navigator.geolocation) {
       setLocateError("Location isn't available in this browser.");
       return;
     }
     setLocating(true);
     setLocateError(null);
+    const request = ++gpsRequest.current;
     navigator.geolocation.getCurrentPosition(
       (position) => {
+        if (request !== gpsRequest.current || disabledRef.current) return;
         setLocating(false);
         const { latitude: lat, longitude: lng } = position.coords;
+        if (!validLocation(lat, lng)) {
+          setLocateError("Invalid location. Please try again.");
+          return;
+        }
         moveRef.current(lat, lng);
         map.current?.easeTo({ center: [lng, lat], zoom: 16, duration: 400 });
       },
       (error) => {
+        if (request !== gpsRequest.current) return;
         setLocating(false);
         setLocateError(
           error.code === error.PERMISSION_DENIED
@@ -273,28 +328,21 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
   };
 
   return (
-    <div style={{ position: "relative" }}>
-      <div
-        ref={container}
-        style={{
-          height: 260,
-          borderRadius: 8,
-          overflow: "hidden",
-          border: "1px solid var(--border)",
-        }}
-      />
-      <div className="actions" style={{ position: "absolute", top: 8, left: 8, gap: 4 }}>
-        {BASEMAPS.map((b) => (
-          <button
-            key={b}
-            type="button"
-            className={`small ${b === basemap ? "primary" : ""}`}
-            onClick={() => switchBasemap(b)}
-            disabled={disabled}
-          >
-            {basemapLabel(b)}
-          </button>
-        ))}
+    <div>
+      <div className="actions" style={{ flexWrap: "wrap", marginBottom: 8, gap: 4 }}>
+        {!unavailable &&
+          BASEMAPS.map((b) => (
+            <button
+              key={b}
+              type="button"
+              className={`small ${b === basemap ? "primary" : ""}`}
+              aria-pressed={b === basemap}
+              onClick={() => switchBasemap(b)}
+              disabled={disabled}
+            >
+              {basemapLabel(b)}
+            </button>
+          ))}
         <button
           type="button"
           className="small"
@@ -305,10 +353,34 @@ export function StationMap({ label, location, context, radiusMeters, disabled, o
         </button>
       </div>
       {locateError ? (
-        <p className="small" style={{ margin: "6px 0 0", color: "var(--danger, #b00020)" }}>
+        <p
+          className="small"
+          role="status"
+          style={{ margin: "6px 0 0", color: "var(--danger, #b00020)" }}
+        >
           {locateError}
         </p>
       ) : null}
+      {unavailable ? (
+        <p className="small muted" role="status">
+          Map unavailable. You can still enter coordinates.
+        </p>
+      ) : (
+        <div
+          ref={container}
+          style={{
+            height: 260,
+            borderRadius: 8,
+            overflow: "hidden",
+            border: "1px solid var(--border)",
+          }}
+        />
+      )}
+      {tileError && (
+        <p className="small muted" role="status">
+          Map tiles unavailable. Try another map or enter coordinates.
+        </p>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   Map as MlMap,
   Marker,
   MercatorCoordinate,
+  NavigationControl,
   type GeoJSONSource,
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -119,6 +120,7 @@ export function WalkMap(props: Props) {
       return;
     }
     m.touchZoomRotate.disableRotation();
+    m.addControl(new NavigationControl({ showCompass: false }), "top-right");
     map.current = m;
     m.on("movestart", (event) => {
       if (event.originalEvent) follow.current = false;
@@ -160,6 +162,7 @@ export function WalkMap(props: Props) {
         setTileError(false);
     });
     m.on("click", (e) => {
+      if (e.originalEvent.target !== m.getCanvas()) return;
       const { activeId, onMove } = current.current;
       if (activeId && markers.current.has(activeId)) onMove?.(e.lngLat.lat, e.lngLat.lng);
     });
@@ -186,7 +189,8 @@ export function WalkMap(props: Props) {
   }, [activeId, selected?.lat, selected?.lng, selected?.accuracy]);
 
   // Keep the operator's zoom while typing or moving a pin. Return to the route on deselection.
-  const geometry = JSON.stringify(path, ["id", "label", "lat", "lng"]);
+  // A free-order leg can have many pins and no connecting line.
+  const geometry = JSON.stringify([pins, path], ["id", "label", "lat", "lng"]);
   const editable = Boolean(onMove);
   useEffect(() => {
     const m = map.current;

@@ -29,11 +29,10 @@ export interface LeaderboardRow {
 }
 
 class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+  constructor(status: number, message: string) {
     super(message);
+    this.status = status;
   }
 }
 
@@ -46,7 +45,9 @@ export function onTrailChange(listener: () => void) {
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    headers: { "content-type": "application/json", ...init?.headers },
+    // Bodyless requests such as validate and publish must not advertise a JSON document.
+    headers:
+      init?.body == null ? init?.headers : { "content-type": "application/json", ...init.headers },
     credentials: "same-origin",
   });
   if (!response.ok) {

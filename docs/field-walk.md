@@ -9,7 +9,15 @@ An operator can scout a new trail in the phone browser with one hand. Stop, save
 3. Stand at a possible station and tap **Drop station pin here**. Allow location when prompted. A reading of 30 m or better saves immediately. Stay still for a few seconds while you write, or tap **Keep pin** to stop immediately. With a rougher reading, the wizard shows a preview until the estimate improves or you choose to keep it. You can also retry or enter coordinates.
 4. Optionally write a private note of up to 500 characters, such as "Count the birds on the blue tiles above the gate." Drop the next pin whenever you reach it. Tap any pin on the map or in the list to edit it. Open **Pin options** to adjust its location, change its order or remove it.
 5. Tap **Finish walk**. Check the route, endpoints and suggested name. You can rename the trail, tap a stop to edit it or choose **Keep walking** to add more stations.
-6. With a connection, tap **Save draft**. When **Draft saved** appears, choose **Back to tracks** or **Open draft in editor**. You can open it later on another signed-in device and find the notes under **Stations**. The new trail stays unpublished.
+6. With a connection, tap **Save draft**. When **Draft saved** appears, choose **Back to tracks** or **Open draft in editor**. You can open it later on another signed-in device and find the notes in **Overview**. The new trail stays unpublished.
+
+## Turn a walk into a game
+
+1. In **Overview**, tap a map pin to see its note and editing options, or open a stop directly from the list. The map here is for review. Distance is a straight-line estimate between consecutive pins, including the return on a loop. Free-order trails and trails with missing pins have no connecting line or distance estimate.
+2. Open **Riddle** to choose a question type, add answers and set points or hints. For a text question, put each accepted answer on a separate line. Leave **No riddle** selected for an information stop. **Story & clues** controls what the players read. Field notes stay private and are excluded from player bundles.
+3. Use **Location** to adjust a station pin or change how players check in. Use **Previous** and **Next** to review neighboring stops. **Back to overview** keeps your edits. Choose **Reorder** to move stations up or down, then **Done**. In free order this changes station numbers only.
+4. Tap **Save draft** before switching devices. You can save a riddle in one language and finish the translations later. A completely empty question or answer needs text before it can be saved.
+5. **Check trail** saves changes and lists issues. Tap a station number in the results to open the affected stop. **Publish** also saves and checks the draft, then shows a review. Only **Publish to players** releases a new version.
 
 ## Start and finish
 

@@ -3,6 +3,7 @@ import { blankWaypoint } from "../model.ts";
 import { LocalizedField } from "./LocalizedField.tsx";
 import { StationMap, type ContextPin } from "./StationMap.tsx";
 import { FieldNote } from "./FieldNote.tsx";
+import { validLocation } from "../walk/location.ts";
 
 interface Props {
   kind: "start" | "end";
@@ -40,7 +41,9 @@ export function WaypointEditor({
   // While the finish mirrors the start, its position is edited on the start's card instead.
   const locked = sameAsStart?.checked === true;
 
-  const move = (lat: number, lng: number) => onChange({ ...waypoint, location: { lat, lng } });
+  const move = (lat: number, lng: number) => {
+    if (!locked && validLocation(lat, lng)) onChange({ ...waypoint, location: { lat, lng } });
+  };
   const setNote = (lang: string, text: string) => {
     // Keep only the languages that have text: the schema rejects an empty string, so a language
     // cleared back to blank is omitted (the validator then reports it as missing, which is the
@@ -54,7 +57,7 @@ export function WaypointEditor({
   };
 
   return (
-    <div className="card" style={isStart ? { marginBottom: 10 } : { marginTop: 12 }}>
+    <div className="card waypoint-focus">
       <label className="actions">
         <input
           type="checkbox"
@@ -62,22 +65,29 @@ export function WaypointEditor({
           style={{ width: "auto" }}
           onChange={(e) => onChange(e.target.checked ? blankWaypoint(defaultLocation) : undefined)}
         />
-        {isStart
-          ? "Set an explicit start point (otherwise the first station is the meeting point)"
-          : "Set an explicit finish point (otherwise the last station is the finish)"}
+        {isStart ? "Use a start pin" : "Use a finish pin"}
       </label>
+      {!waypoint && (
+        <p className="muted">
+          {isStart ? "Players meet at the first station." : "Players finish at the last station."}
+        </p>
+      )}
 
       {waypoint ? (
         <>
           <FieldNote
             value={waypoint.authoringNotes}
-            onChange={(value) => onChange({ ...waypoint, authoringNotes: value })}
+            onChange={(value) => {
+              const next: EditWaypoint = { ...waypoint, authoringNotes: value };
+              if (!value) delete next.authoringNotes;
+              onChange(next);
+            }}
           />
           {sameAsStart ? (
             <label
               className="actions"
               style={{ marginTop: 8 }}
-              title={sameAsStart.available ? undefined : "Set an explicit start point first"}
+              title={sameAsStart.available ? undefined : "Set a start pin first"}
             >
               <input
                 type="checkbox"
@@ -86,16 +96,22 @@ export function WaypointEditor({
                 style={{ width: "auto" }}
                 onChange={(e) => sameAsStart.onToggle(e.target.checked)}
               />
-              Same as start (a circular route)
+              Same as start (loop)
             </label>
           ) : null}
+          {sameAsStart && !sameAsStart.available && (
+            <p className="small muted">To make a loop, open Start and enable its pin first.</p>
+          )}
 
           <div className="row" style={{ marginTop: 12 }}>
             <div className="field">
-              <label>Latitude</label>
+              <label htmlFor="waypoint-lat">Latitude</label>
               <input
+                id="waypoint-lat"
                 type="number"
-                step="0.0001"
+                step="any"
+                min={-90}
+                max={90}
                 value={loc.lat}
                 disabled={locked}
                 onChange={(e) => {
@@ -106,10 +122,13 @@ export function WaypointEditor({
               />
             </div>
             <div className="field">
-              <label>Longitude</label>
+              <label htmlFor="waypoint-lng">Longitude</label>
               <input
+                id="waypoint-lng"
                 type="number"
-                step="0.0001"
+                step="any"
+                min={-180}
+                max={180}
                 value={loc.lng}
                 disabled={locked}
                 onChange={(e) => {
@@ -135,7 +154,7 @@ export function WaypointEditor({
           </p>
 
           <LocalizedField
-            label="Note (one line, e.g. next to the kiosk)"
+            label="Note for players"
             value={waypoint.note}
             languages={languages}
             optional

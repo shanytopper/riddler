@@ -1,5 +1,6 @@
-import type { ChallengeType, EditChallenge, Loc } from "../model.ts";
-import { blankChallenge, languageName } from "../model.ts";
+import { useId, useState } from "react";
+import type { ChallengeType, EditChallenge } from "../model.ts";
+import { blankChallenge, isRtl, languageName } from "../model.ts";
 import { LocalizedField } from "./LocalizedField.tsx";
 
 interface Props {
@@ -9,29 +10,78 @@ interface Props {
   setChallenge: (challenge: EditChallenge | null) => void;
 }
 
-/** Edits one station's challenge; switching the type replaces it with a blank of that type. */
 export function ChallengeEditor({ challenge, languages, update, setChallenge }: Props) {
+  const id = useId();
+  const tooManyForSingle = challenge?.type === "multi_choice" && challenge.options.length > 6;
+
+  function changeType(type: ChallengeType | "none") {
+    if (type === "none") {
+      if (
+        window.confirm(
+          "Remove this riddle? The question, answers, hints and points will be cleared.",
+        )
+      ) {
+        setChallenge(null);
+      }
+      return;
+    }
+    // Both choice formats share the same options, identifiers and shuffle setting.
+    if (challenge?.type === "choice" && type === "multi_choice") {
+      const { correctOptionId, ...rest } = challenge;
+      setChallenge({ ...rest, type, correctOptionIds: [correctOptionId] });
+      return;
+    }
+    if (challenge?.type === "multi_choice" && type === "choice") {
+      if (tooManyForSingle) return;
+      const { correctOptionIds, ...rest } = challenge;
+      if (
+        correctOptionIds.length > 1 &&
+        !window.confirm(
+          "Keep only the first correct answer? You can select another after switching.",
+        )
+      )
+        return;
+      // An unfinished multiple choice riddle may have no selection. Use the same
+      // first-option default as a new single choice riddle in that case.
+      setChallenge({
+        ...rest,
+        type,
+        correctOptionId: correctOptionIds[0] ?? rest.options[0]?.id ?? "",
+      });
+      return;
+    }
+    if (
+      challenge &&
+      !window.confirm(
+        "Change the riddle type? This replaces the answers and their settings. The question, hints and points will stay.",
+      )
+    )
+      return;
+    const next = blankChallenge(type) as unknown as EditChallenge;
+    if (challenge) next.prompt = challenge.prompt;
+    setChallenge(next);
+  }
+
   return (
     <div>
       <div className="field">
-        <label>Challenge type</label>
+        <label htmlFor={id}>Riddle type</label>
         <select
+          id={id}
           value={challenge?.type ?? "none"}
-          onChange={(e) => {
-            const t = e.target.value;
-            setChallenge(
-              t === "none"
-                ? null
-                : (blankChallenge(t as ChallengeType) as unknown as EditChallenge),
-            );
-          }}
+          onChange={(e) => changeType(e.target.value as ChallengeType | "none")}
         >
-          <option value="none">None (info station, no points)</option>
+          <option value="none">No riddle · information only</option>
           <option value="number">Number</option>
           <option value="text">Text</option>
-          <option value="choice">Single choice</option>
+          <option value="choice" disabled={tooManyForSingle}>
+            Single choice
+          </option>
           <option value="multi_choice">Multiple choice</option>
         </select>
+        {tooManyForSingle ? (
+          <p className="small muted">Reduce the options to six to use single choice.</p>
+        ) : null}
       </div>
 
       {challenge ? (
@@ -47,67 +97,72 @@ export function ChallengeEditor({ challenge, languages, update, setChallenge }: 
           {challenge.type === "number" ? (
             <div className="row">
               <div className="field">
-                <label>Answer</label>
+                <label htmlFor={id + "-answer"}>Answer</label>
                 <input
+                  id={id + "-answer"}
                   type="number"
+                  step="any"
                   value={challenge.answer}
-                  onChange={(e) =>
-                    update((c) => c.type === "number" && void (c.answer = Number(e.target.value)))
-                  }
+                  onChange={(e) => {
+                    const answer = Number(e.target.value);
+                    update((c) => {
+                      if (c.type === "number") c.answer = answer;
+                    });
+                  }}
                 />
               </div>
               <div className="field">
-                <label>Tolerance (±)</label>
+                <label htmlFor={id + "-tolerance"}>
+                  Tolerance {challenge.tolerance?.kind === "percent" ? "(%)" : "(±)"}
+                </label>
                 <input
+                  id={id + "-tolerance"}
                   type="number"
+                  step="any"
                   min={0}
                   value={challenge.tolerance?.value ?? 0}
-                  onChange={(e) =>
-                    update(
-                      (c) =>
-                        c.type === "number" &&
-                        void (c.tolerance = { kind: "absolute", value: Number(e.target.value) }),
-                    )
-                  }
+                  onChange={(e) => {
+                    const value = Math.max(0, Number(e.target.value));
+                    update((c) => {
+                      if (c.type === "number")
+                        c.tolerance = { kind: c.tolerance?.kind ?? "absolute", value };
+                    });
+                  }}
                 />
               </div>
             </div>
           ) : null}
 
           {challenge.type === "text" ? (
-            <div className="stack">
-              {languages.map((lang) => (
-                <div className="field" key={lang}>
-                  <label>Accepted answers · {languageName(lang)} (comma-separated)</label>
-                  <input
-                    type="text"
-                    dir={lang === "he" ? "rtl" : "ltr"}
-                    value={(challenge.accepted[lang] ?? []).join(", ")}
-                    onChange={(e) =>
-                      update(
-                        (c) =>
-                          c.type === "text" &&
-                          void (c.accepted[lang] = e.target.value
-                            .split(",")
-                            .map((s) => s.trim())
-                            .filter(Boolean)),
-                      )
+            <>
+              <div className="station-answers">
+                {languages.map((lang) => (
+                  <TextAnswers
+                    key={lang}
+                    language={lang}
+                    answers={challenge.accepted[lang] ?? []}
+                    onChange={(answers) =>
+                      update((c) => {
+                        if (c.type === "text") c.accepted[lang] = answers;
+                      })
                     }
                   />
-                </div>
-              ))}
+                ))}
+              </div>
               <label className="actions">
                 <input
                   type="checkbox"
-                  checked={challenge.closeMatch ?? false}
-                  style={{ width: "auto" }}
-                  onChange={(e) =>
-                    update((c) => c.type === "text" && void (c.closeMatch = e.target.checked))
-                  }
+                  checked={challenge.closeMatch ?? true}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    update((c) => {
+                      if (c.type === "text") c.closeMatch = checked;
+                    });
+                  }}
                 />
                 Accept small typos
               </label>
-            </div>
+            </>
           ) : null}
 
           {challenge.type === "choice" || challenge.type === "multi_choice" ? (
@@ -116,10 +171,51 @@ export function ChallengeEditor({ challenge, languages, update, setChallenge }: 
         </>
       ) : (
         <p className="muted small">
-          An info station shows its intro and reveals the next station immediately. Points are 0 and
-          hints are removed.
+          Pick a type to write a riddle. With no riddle, players read the story and move on without
+          earning points.
         </p>
       )}
+    </div>
+  );
+}
+
+/** Keep spaces and newlines while typing. Save the answer list on every edit, including before navigation. */
+function TextAnswers({
+  language,
+  answers,
+  onChange,
+}: {
+  language: string;
+  answers: readonly string[];
+  onChange: (answers: string[]) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>Accepted answers · {languageName(language)}</label>
+      <textarea
+        id={id}
+        lang={language}
+        dir={isRtl(language) ? "rtl" : "ltr"}
+        rows={3}
+        aria-describedby={id + "-help"}
+        value={draft ?? answers.join("\n")}
+        onChange={(e) => {
+          const text = e.target.value;
+          setDraft(text);
+          onChange(
+            text
+              .split("\n")
+              .map((answer) => answer.trim())
+              .filter(Boolean),
+          );
+        }}
+        onBlur={() => setDraft(null)}
+      />
+      <span className="small muted" id={id + "-help"}>
+        One answer per line
+      </span>
     </div>
   );
 }
@@ -134,6 +230,8 @@ function ChoiceEditor({
   update: (fn: (challenge: EditChallenge) => void) => void;
 }) {
   const multi = challenge.type === "multi_choice";
+  const group = useId();
+  const maxOptions = multi ? 8 : 6;
   const isCorrect = (id: string) =>
     challenge.type === "multi_choice"
       ? challenge.correctOptionIds.includes(id)
@@ -150,21 +248,27 @@ function ChoiceEditor({
 
   return (
     <div className="stack">
-      <label>Options (tick the correct {multi ? "ones" : "one"})</label>
-      {challenge.options.map((option) => (
-        <div className="card" key={option.id} style={{ padding: 10 }}>
-          <div className="actions" style={{ marginBottom: 6 }}>
-            <input
-              type={multi ? "checkbox" : "radio"}
-              checked={isCorrect(option.id)}
-              style={{ width: "auto" }}
-              onChange={() => toggleCorrect(option.id)}
-            />
-            <span className="small muted">correct</span>
-            <div className="spacer" style={{ flex: 1 }} />
+      <p className="muted small">
+        {multi ? "Mark all correct answers." : "Mark one correct answer."} Add up to {maxOptions}{" "}
+        options.
+      </p>
+      {challenge.options.map((option, i) => (
+        <div className="station-item" key={option.id}>
+          <div className="station-item-bar">
+            <label className="actions">
+              <input
+                name={group}
+                aria-label={`Option ${i + 1} is correct`}
+                type={multi ? "checkbox" : "radio"}
+                checked={isCorrect(option.id)}
+                onChange={() => toggleCorrect(option.id)}
+              />
+              Correct answer
+            </label>
             <button
               type="button"
               className="small ghost"
+              aria-label={`Remove option ${i + 1}`}
               disabled={challenge.options.length <= 2}
               onClick={() =>
                 update((c) => {
@@ -181,8 +285,8 @@ function ChoiceEditor({
             </button>
           </div>
           <LocalizedField
-            label="Option text"
-            value={option.text as Loc}
+            label={`Option ${i + 1}`}
+            value={option.text}
             languages={languages}
             onChange={(lang, text) =>
               update((c) => {
@@ -198,6 +302,7 @@ function ChoiceEditor({
         <button
           type="button"
           className="small"
+          disabled={challenge.options.length >= maxOptions}
           onClick={() =>
             update((c) => {
               if (c.type !== "choice" && c.type !== "multi_choice") return;
@@ -212,14 +317,12 @@ function ChoiceEditor({
           <input
             type="checkbox"
             checked={challenge.shuffle ?? true}
-            style={{ width: "auto" }}
-            onChange={(e) =>
-              update(
-                (c) =>
-                  (c.type === "choice" || c.type === "multi_choice") &&
-                  void (c.shuffle = e.target.checked),
-              )
-            }
+            onChange={(e) => {
+              const shuffle = e.target.checked;
+              update((c) => {
+                if (c.type === "choice" || c.type === "multi_choice") c.shuffle = shuffle;
+              });
+            }}
           />
           Shuffle order
         </label>

@@ -1,0 +1,436 @@
+.wrap.trail-editor {
+  --gutter: clamp(12px, 3vw, 22px);
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 66px);
+  padding: 10px var(--gutter) 0;
+  overflow-wrap: anywhere;
+}
+.trail-editor h1 {
+  font-size: clamp(22px, 4vw, 29px);
+  letter-spacing: -0.03em;
+  margin-bottom: 0;
+}
+.trail-editor h1.editor-title-small {
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.trail-editor :is(h1, .trail-review):focus {
+  outline: none;
+}
+.trail-editor :is(h1, .trail-review) {
+  scroll-margin-top: 7.5rem;
+}
+.trail-editor :is(input, textarea, select, button) {
+  scroll-margin-block: 88px 112px;
+}
+.trail-editor :is(button, a):focus-visible {
+  outline: 3px solid #125e91;
+  outline-offset: 1px;
+}
+.trail-editor :where(button:not(.walk-map button, .map button)) {
+  min-height: 44px;
+}
+.trail-editor .tabs {
+  margin: 8px 0 14px;
+}
+.trail-editor .tabs button.active {
+  color: var(--primary);
+  border-bottom-width: 3px;
+}
+.trail-editor .tabs button {
+  flex: none;
+  padding: 9px 16px;
+}
+.trail-editor .editor-head {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+.trail-editor .editor-head a,
+.trail-editor .editor-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0;
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+.trail-editor .editor-head a:hover,
+.trail-editor .editor-back:hover {
+  text-decoration: underline;
+}
+.trail-editor .editor-head select {
+  width: auto;
+}
+.trail-editor .editor-content {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 24px;
+}
+.trail-editor .editor-content > .card {
+  overflow-x: auto;
+}
+.trail-editor .editor-point {
+  max-width: 820px;
+  margin: 0 auto;
+}
+.waypoint-focus label.actions {
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--ink);
+}
+.waypoint-focus input[type="checkbox"] {
+  height: 19px;
+  min-width: 19px;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.waypoint-focus .row > * {
+  flex: 1 1 135px;
+  min-width: 0;
+}
+.trail-editor .focus-nav {
+  margin: 4px 0 12px;
+  flex-wrap: wrap;
+}
+.trail-editor .focus-nav h2,
+.route-list-head h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+.trail-editor .focus-nav button {
+  min-width: 84px;
+}
+.trail-editor .map {
+  isolation: isolate;
+  height: clamp(250px, 42dvh, 420px);
+}
+.trail-editor :is(input[type="text"], input[type="number"], textarea, select) {
+  font-size: 16px;
+  min-height: 44px;
+}
+.trail-editor .bilingual {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+}
+.trail-editor .bilingual.long-text {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.trail-editor .trail-review {
+  margin: 0 0 16px;
+  border-top: 4px solid var(--primary);
+}
+.trail-review h2 {
+  margin: 0;
+}
+.trail-review p {
+  margin: 6px 0 12px;
+}
+.trail-review ul {
+  list-style: none;
+  padding: 4px 12px;
+}
+.trail-review li {
+  padding: 6px 0;
+}
+.trail-review li + li {
+  border-top: 1px solid #3c291924;
+}
+.trail-review button.ghost {
+  color: inherit;
+  padding: 5px 8px 5px 0;
+  text-decoration: underline;
+}
+.trail-review .actions {
+  flex-wrap: wrap;
+}
+
+.route-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  gap: 6px 14px;
+  margin-bottom: 14px;
+}
+.route-summary .route-shape {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 20px;
+  background: #e1eee6;
+  color: var(--primary);
+  padding: 4px 11px;
+  font-weight: 650;
+}
+.route-grid {
+  display: grid;
+  gap: 20px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+}
+.trail-editor .route-grid .card {
+  margin: 0;
+  min-width: 0;
+  border-radius: 15px;
+}
+.route-grid .route-preview {
+  padding: 8px;
+}
+.route-preview .walk-map {
+  height: clamp(280px, 41dvh, 480px);
+}
+@media (min-width: 821px) and (min-height: 710px) {
+  .route-grid .route-preview {
+    position: sticky;
+    top: 84px;
+  }
+}
+.route-selection {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 10px 12px;
+}
+.route-name {
+  flex: 1;
+  min-width: 0;
+  text-align: start;
+}
+.route-name strong,
+.route-name > span {
+  display: block;
+}
+.route-name strong {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.route-name > span {
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.route-name > .route-note {
+  margin-top: 4px;
+  color: #48432f;
+  font-size: 14px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.route-note span {
+  font-size: 12px;
+  font-weight: 650;
+  color: #7d551c;
+  margin-right: 4px;
+}
+.route-tools {
+  padding: 0 8px 8px;
+}
+.route-tools button {
+  flex: 1;
+}
+.route-grid .route-list {
+  padding: 0 8px 8px;
+}
+.route-list-head {
+  padding: 12px 8px;
+}
+.route-list-head button:not(.ghost) {
+  color: var(--primary);
+  border-color: #aec9b9;
+}
+.route-hint {
+  font-size: 14px;
+  color: var(--muted);
+  margin: 0 8px 10px;
+}
+.route-list ol {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.route-list li {
+  display: flex;
+  align-items: center;
+  position: relative;
+  border-radius: 10px;
+  padding-right: 6px;
+}
+.route-list li.is-selected {
+  background: #fff5df;
+  box-shadow: inset 0 0 0 1px #efce8b;
+}
+.route-list li:not(:last-child)::before {
+  position: absolute;
+  content: "";
+  left: 26px;
+  top: 35px;
+  height: 100%;
+  border-left: 2px dashed #b6c8bd;
+  pointer-events: none;
+}
+.route-list .route-stop {
+  display: flex;
+  align-items: flex-start;
+  flex: 1;
+  min-width: 0;
+  gap: 12px;
+  padding: 14px 10px;
+  background: transparent;
+  border: 0;
+  text-align: start;
+}
+.route-list .route-stop svg {
+  color: #65766c;
+  align-self: center;
+  flex: none;
+}
+.route-list li .actions {
+  gap: 4px;
+}
+.route-list li .actions button {
+  width: 44px;
+  padding: 0;
+  font-size: 20px;
+  color: var(--primary);
+}
+.route-pin {
+  flex: none;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+  position: relative;
+  background: #154d35;
+  color: white;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+}
+.route-pin:is(.start, .end) {
+  color: var(--primary);
+  border: 2px solid #8ab39d;
+  background: #f1f8f2;
+}
+:is(.is-selected, .route-selection) .route-pin {
+  background: #ffbd50;
+  color: #382100;
+  border: 2px solid #bf790d;
+}
+@media (hover: hover) {
+  .route-list li:not(.is-selected):has(.route-stop:hover) {
+    background: #f0f6f2;
+  }
+}
+.trail-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  background: var(--surface);
+  padding: 10px var(--gutter) calc(10px + env(safe-area-inset-bottom));
+  margin-inline: calc(-1 * var(--gutter));
+  box-shadow: 0 -3px 15px rgba(20, 34, 28, 0.06);
+  border-top: 1px solid var(--border);
+}
+.trail-bar .banner {
+  margin-bottom: 8px;
+  max-height: 24dvh;
+  overflow-y: auto;
+}
+.trail-bar .actions {
+  flex-wrap: wrap;
+}
+.trail-bar .trail-publish {
+  margin-left: auto;
+  color: var(--primary);
+  border-color: #aec9b9;
+}
+@media (max-width: 820px) {
+  .route-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .route-preview .walk-map {
+    height: clamp(206px, 32dvh, 340px);
+  }
+  .route-selection {
+    padding: 12px 6px 10px;
+  }
+  .route-tools {
+    padding: 0 4px 4px;
+  }
+  .route-summary {
+    font-size: 13px;
+    gap: 5px 10px;
+    margin-bottom: 10px;
+  }
+}
+@media (max-width: 560px) {
+  .trail-editor .tabs {
+    margin: 4px 0 10px;
+    gap: 0;
+  }
+  .trail-editor .tabs button {
+    flex: auto;
+    padding: 8px 4px;
+    font-size: 14px;
+  }
+  .trail-editor .focus-nav h2,
+  .route-list-head h2 {
+    font-size: 16px;
+  }
+  .trail-editor .focus-nav button,
+  .route-list-head button,
+  .trail-bar button {
+    min-width: 0;
+    padding-inline: 9px;
+    font-size: 14px;
+  }
+  .trail-bar .actions,
+  .route-list-head,
+  .trail-editor .focus-nav {
+    gap: 5px;
+  }
+  .trail-bar button {
+    flex: auto;
+  }
+  .trail-bar .actions span:empty {
+    display: none;
+  }
+  .trail-bar .actions span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .trail-editor .editor-point > .card {
+    padding: 12px;
+  }
+  .route-list .route-stop {
+    gap: 9px;
+  }
+  .route-tools button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 360px) {
+  .trail-editor .focus-nav button,
+  .route-list-head button,
+  .trail-bar button {
+    padding-inline: 6px;
+    font-size: 13px;
+  }
+}
