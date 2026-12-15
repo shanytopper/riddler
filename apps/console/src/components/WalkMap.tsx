@@ -1,15 +1,21 @@
 import type { FeatureCollection, LineString } from "geojson";
-import { LngLatBounds, Map as MlMap, Marker, type GeoJSONSource } from "maplibre-gl";
+import {
+  LngLatBounds,
+  Map as MlMap,
+  Marker,
+  MercatorCoordinate,
+  type GeoJSONSource,
+} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import { basemapLabel, consoleStyle, getLastBasemap, rememberBasemap } from "../map.ts";
+import { accuracyCircle } from "../walk/accuracyCircle.ts";
+import type { Fix } from "../walk/location.ts";
 import "./WalkMap.css";
 
-export interface WalkPin {
+export interface WalkPin extends Fix {
   id: string;
   label: string;
-  lat: number;
-  lng: number;
 }
 
 interface Props {
@@ -49,6 +55,20 @@ function route(pins: WalkPin[]): FeatureCollection<LineString> {
   };
 }
 
+function selectedPin({ pins, activeId }: Props) {
+  return pins.find((pin) => pin.id === activeId);
+}
+
+function focusAccuracy(map: MlMap, pin: WalkPin) {
+  if (!pin.accuracy) return;
+  // At route scale even a 5 m radius can hide under the 36 px marker. Frame the
+  // real radius instead of exaggerating it. Mercator's world is 512 px at zoom 0.
+  const scale = MercatorCoordinate.fromLngLat(pin).meterInMercatorCoordinateUnits();
+  const target = Math.max(32, 0.3 * map.getContainer().clientHeight);
+  const zoom = Math.log2(target / (512 * pin.accuracy * scale));
+  map.jumpTo({ center: [pin.lng, pin.lat], zoom: Math.min(20, zoom) });
+}
+
 // A circular trail can place the start, first station and finish on the very same spot.
 // Spread just their tap targets. The actual route and saved coordinates stay unchanged.
 function offsets(pins: WalkPin[]) {
@@ -71,6 +91,7 @@ export function WalkMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const markers = useRef(new Map<string, Marker>());
+  const follow = useRef(true);
   const current = useRef(props);
   current.current = props;
   const [basemap, setBasemap] = useState(getLastBasemap);
@@ -99,7 +120,26 @@ export function WalkMap(props: Props) {
     }
     m.touchZoomRotate.disableRotation();
     map.current = m;
+    m.on("movestart", (event) => {
+      if (event.originalEvent) follow.current = false;
+    });
     m.on("style.load", () => {
+      m.addSource("walk-accuracy", {
+        type: "geojson",
+        data: accuracyCircle(selectedPin(current.current)),
+      });
+      m.addLayer({
+        id: "walk-accuracy-fill",
+        type: "fill",
+        source: "walk-accuracy",
+        paint: { "fill-color": ["get", "color"], "fill-opacity": 0.2 },
+      });
+      m.addLayer({
+        id: "walk-accuracy-edge",
+        type: "line",
+        source: "walk-accuracy",
+        paint: { "line-color": ["get", "color"], "line-width": 2, "line-opacity": 0.9 },
+      });
       m.addSource("walk", { type: "geojson", data: route(current.current.path) });
       m.addLayer({
         id: "walk-edge",
@@ -131,7 +171,21 @@ export function WalkMap(props: Props) {
     };
   }, []);
 
-  // Keep the operator's zoom while typing or moving a pin. Refit on each new capture.
+  // A pan, zoom or explicit overview takes precedence until the next selection.
+  useEffect(() => {
+    follow.current = true;
+  }, [activeId]);
+
+  const selected = selectedPin(props);
+  useEffect(() => {
+    const m = map.current;
+    if (!m) return;
+    const area = accuracyCircle(selected);
+    m.getSource<GeoJSONSource>("walk-accuracy")?.setData(area);
+    if (selected && area.features.length && follow.current) focusAccuracy(m, selected);
+  }, [activeId, selected?.lat, selected?.lng, selected?.accuracy]);
+
+  // Keep the operator's zoom while typing or moving a pin. Return to the route on deselection.
   const geometry = JSON.stringify(path, ["id", "label", "lat", "lng"]);
   const editable = Boolean(onMove);
   useEffect(() => {
@@ -174,9 +228,8 @@ export function WalkMap(props: Props) {
       marker.setOffset([shifts.get(id) ?? 0, 0]).setLngLat([lng, lat]);
     }
     m.getSource<GeoJSONSource>("walk")?.setData(route(path));
-    const selected = pins.find((p) => p.id === activeId);
-    if (refit) fit(m, pins);
-    else if (selected && !m.getBounds().contains([selected.lng, selected.lat])) {
+    if (!selected || (refit && !selected.accuracy)) fit(m, pins);
+    else if (!selected.accuracy && !m.getBounds().contains([selected.lng, selected.lat])) {
       m.jumpTo({ center: [selected.lng, selected.lat] });
     }
   }, [geometry, activeId, editable]);
@@ -208,6 +261,7 @@ export function WalkMap(props: Props) {
         aria-label="Fit all stops"
         title="Fit all stops"
         onClick={() => {
+          follow.current = false;
           if (map.current) fit(map.current, pins);
         }}
       >

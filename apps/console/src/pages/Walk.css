@@ -231,10 +231,49 @@
   padding-top: 12px;
   min-height: 44px;
 }
-.walk-edit summary span {
-  float: right;
-  color: var(--muted);
-  font-weight: 400;
+.walk-precision,
+.walk-reading,
+.walk-row-end,
+.walk-row-reading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.walk-precision {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding: 7px 0;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.walk-precision button {
+  color: var(--primary);
+  font-size: 14px;
+  padding-inline: 10px;
+}
+.walk-reading {
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.walk-reading > span,
+.walk-row-reading > span {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px #0002;
+}
+.walk-row-reading {
+  gap: 5px;
+  white-space: nowrap;
+  color: #394d42;
+  font-size: 12px;
+  font-weight: 600;
+}
+.walk-row-reading > span {
+  width: 9px;
+  height: 9px;
 }
 .walk textarea,
 .walk input,

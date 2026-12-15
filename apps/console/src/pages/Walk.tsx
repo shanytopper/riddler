@@ -3,7 +3,14 @@ import { Link } from "react-router-dom";
 import { api } from "../api.ts";
 import { WalkMap } from "../components/WalkMap.tsx";
 import { RouteSketch, WalkRoute } from "../components/WalkRoute.tsx";
-import { locate, validLocation, type Fix } from "../walk/location.ts";
+import {
+  accuracyBand,
+  locate,
+  TARGET_METRES,
+  validLocation,
+  type Fix,
+  type GpsFix,
+} from "../walk/location.ts";
 import {
   addPoint,
   checkWalk,
@@ -23,9 +30,23 @@ import "./Walk.css";
 
 type Target = { kind: Kind; replace?: string };
 type Capture = Target &
-  ({ mode: "locating" } | { mode: "manual"; error?: string } | { mode: "rough"; fix: Fix });
+  (
+    | { mode: "locating" }
+    | { mode: "manual"; error?: string }
+    | { mode: "rough"; fix: GpsFix; preview: FieldWalk; id: string }
+  );
 
 const pointTypes = { start: "start", station: "station", end: "finish" };
+
+function positionPin(walk: FieldWalk, target: Target, fix: Fix) {
+  if (target.replace) {
+    const points = walk.points.map((p) => (p.id === target.replace ? { ...p, ...fix } : p));
+    return { next: { ...walk, points }, id: target.replace };
+  }
+  const next = addPoint(walk, target.kind, fix);
+  const id = next.points.find((p) => !walk.points.some((old) => old.id === p.id))!.id;
+  return { next, id };
+}
 
 function initialWalk() {
   try {
@@ -41,6 +62,36 @@ function formatLength(m: number) {
 
 function accuracyText(accuracy: number | null) {
   return accuracy === null ? "Placed by hand" : `GPS ±${Math.ceil(accuracy)} m`;
+}
+
+function Accuracy({
+  metres,
+  refining,
+  onKeep,
+}: {
+  metres: number | null;
+  refining: boolean;
+  onKeep?: () => void;
+}) {
+  if (metres === null) return <p className="small muted">Placed by hand</p>;
+  const { label, color } = accuracyBand(metres);
+  return (
+    <div className="walk-precision">
+      <div role="status" aria-atomic="true">
+        <div className="walk-reading">
+          <span aria-hidden="true" style={{ backgroundColor: color }} />
+          {accuracyText(metres)} · {label}
+        </div>
+        {refining && (
+          <span className="small muted">
+            Hold still ·{" "}
+            {metres > TARGET_METRES ? `Aiming for ${TARGET_METRES} m` : "Checking location…"}
+          </span>
+        )}
+      </div>
+      {refining && onKeep && <button onClick={onKeep}>Keep pin</button>}
+    </div>
+  );
 }
 
 function Crosshair() {
@@ -65,10 +116,13 @@ function Crosshair() {
 export function Walk() {
   const [initial] = useState(initialWalk);
   const [walk, setWalk] = useState<FieldWalk>(() => initial.walk ?? newWalk());
+  // GPS updates and note input can arrive before React renders either one.
+  const latest = useRef(walk);
   const persisted = useRef(initial.walk);
   const [selected, setSelected] = useState<string | null>(null);
   const [adjust, setAdjust] = useState(false);
   const [capture, setCapture] = useState<Capture | null>(null);
+  const [refiningId, setRefiningId] = useState<string | null>(null);
   const [review, setReview] = useState(false);
   const [complete, setComplete] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -81,16 +135,26 @@ export function Walk() {
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
+    const onHide = () => {
+      if (!document.hidden) return;
+      stopGps();
+      setCapture((c) => (c?.mode === "locating" ? null : c));
+    };
+    document.addEventListener("visibilitychange", onHide);
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
     return () => {
       pending.current?.abort();
+      document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
     };
   }, []);
 
   const { pins, path, start, finish, heldFinish, needsFinish } = walkRoute(walk);
+  const rough = capture?.mode === "rough" ? capture : null;
+  const preview = rough ? walkRoute(rough.preview) : null;
+  const refining = pins.find((p) => p.id === refiningId);
   const active = pins.find((p) => p.id === selected);
   const stations = pins.filter((p) => p.kind === "station");
   const loop = walk.route === "loop";
@@ -102,6 +166,11 @@ export function Walk() {
   const showTop = () => heading.current?.scrollIntoView({ block: "start" });
 
   function select(id: string | null) {
+    stopGps();
+    focusPin(id);
+  }
+
+  function focusPin(id: string | null) {
     setSelected(id);
     setAdjust(false);
     setError("");
@@ -111,19 +180,19 @@ export function Walk() {
   function chooseRoute(route: RouteType) {
     if (walk.route === route || saving) return;
     // A pending fix belongs to the old route, especially a separate finish.
-    if (capture?.mode === "locating" || capture?.kind === "end") cancelCapture();
+    if (capture?.mode !== "manual" || capture.kind === "end") cancelCapture();
     if (active?.kind === "end") select(null);
-    commit({ ...walk, route });
+    commit({ ...latest.current, route });
   }
 
   function finishWalk() {
-    if (!walk.name.trim()) {
+    if (!latest.current.name.trim()) {
       const date = new Date().toLocaleDateString("en-GB", {
         day: "numeric",
         month: "short",
         year: "numeric",
       });
-      commit({ ...walk, name: `Trail · ${date}` });
+      commit({ ...latest.current, name: `Trail · ${date}` });
     }
     select(null);
     setReview(true);
@@ -137,6 +206,7 @@ export function Walk() {
   }
 
   function commit(next: FieldWalk) {
+    latest.current = next;
     setWalk(next);
     setError("");
     try {
@@ -153,33 +223,43 @@ export function Walk() {
   }
 
   function updateStop(id: string, patch: Partial<Stop>) {
-    commit({ ...walk, points: walk.points.map((p) => (p.id === id ? { ...p, ...patch } : p)) });
+    const current = latest.current;
+    commit({
+      ...current,
+      points: current.points.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    });
   }
 
   function removePin(pin: Stop, name: string) {
     if (!window.confirm(`Remove ${name} and its note?`)) return;
-    commit({ ...walk, points: walk.points.filter((p) => p.id !== pin.id) });
+    const current = latest.current;
+    commit({ ...current, points: current.points.filter((p) => p.id !== pin.id) });
     if (pin.kind === "station" && stations.length === 1) keepWalking();
     else select(null);
   }
 
   function place(target: Target, fix: Fix) {
     if (!validLocation(fix.lat, fix.lng)) return;
-    setCapture(null);
-    if (target.replace) {
-      updateStop(target.replace, fix);
-      select(review && !active ? null : target.replace);
-    } else {
-      const next = addPoint(walk, target.kind, fix);
-      commit(next);
-      select(
-        review ? null : next.points.find((p) => !walk.points.some((old) => old.id === p.id))!.id,
-      );
-    }
+    cancelCapture();
+    const { next, id } = positionPin(latest.current, target, fix);
+    commit(next);
+    focusPin(review && !active ? null : id);
   }
 
-  async function mark(target: Target) {
-    if (pending.current) return;
+  function stopGps() {
+    pending.current?.abort();
+    pending.current = null;
+    setRefiningId(null);
+  }
+
+  function cancelCapture() {
+    stopGps();
+    setCapture(null);
+  }
+
+  async function mark({ kind, replace }: Target) {
+    stopGps();
+    const target = { kind, replace };
     setError("");
     setAdjust(false);
     const controller = new AbortController();
@@ -187,10 +267,26 @@ export function Walk() {
     setCapture({ ...target, mode: "locating" });
     showTop();
     try {
-      const fix = await locate(controller.signal);
-      if (controller.signal.aborted) return;
-      if (fix.accuracy === null || fix.accuracy > 30) setCapture({ ...target, mode: "rough", fix });
-      else place(target, fix);
+      let placedId: string | undefined;
+      await locate(controller.signal, navigator.geolocation, (fix) => {
+        if (controller.signal.aborted || pending.current !== controller) return;
+        if (placedId) {
+          // A better fix only changes this pin's coordinates. Keep the keyboard and note intact.
+          updateStop(placedId, fix);
+          return;
+        }
+        const { next, id } = positionPin(latest.current, target, fix);
+        setRefiningId(id);
+        if (fix.accuracy > 30) {
+          // Preview only. Even a replacement must not overwrite the original unless accepted.
+          setCapture({ ...target, mode: "rough", fix, preview: next, id });
+          return;
+        }
+        placedId = id;
+        setCapture(null);
+        commit(next);
+        focusPin(review && !active ? null : id);
+      });
     } catch (e) {
       if (!controller.signal.aborted)
         setCapture({
@@ -199,14 +295,11 @@ export function Walk() {
           error: e instanceof Error ? e.message : "Location unavailable.",
         });
     } finally {
-      if (pending.current === controller) pending.current = null;
+      if (pending.current === controller) {
+        pending.current = null;
+        setRefiningId(null);
+      }
     }
-  }
-
-  function cancelCapture() {
-    pending.current?.abort();
-    pending.current = null;
-    setCapture(null);
   }
 
   function discard() {
@@ -214,7 +307,8 @@ export function Walk() {
     try {
       writeWalk(persisted.current, null);
       persisted.current = null;
-      setWalk(newWalk());
+      latest.current = newWalk();
+      setWalk(latest.current);
       setStorageError("");
       keepWalking();
     } catch {
@@ -224,7 +318,9 @@ export function Walk() {
 
   async function save() {
     if (saving) return;
-    const issue = checkWalk(walk);
+    stopGps();
+    const snapshot = latest.current;
+    const issue = checkWalk(snapshot);
     if (issue) {
       setError(issue);
       return;
@@ -233,8 +329,8 @@ export function Walk() {
     setError("");
     setSaveIssue(null);
     try {
-      const { trackId } = await api.saveWalk(toDraft(walk));
-      if (trackId !== walk.id) throw new Error("Draft not confirmed.");
+      const { trackId } = await api.saveWalk(toDraft(snapshot));
+      if (trackId !== snapshot.id) throw new Error("Draft not confirmed.");
       try {
         writeWalk(persisted.current, null);
         persisted.current = null;
@@ -392,7 +488,7 @@ export function Walk() {
             value={walk.name}
             disabled={saving}
             onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => commit({ ...walk, name: e.currentTarget.value })}
+            onChange={(e) => commit({ ...latest.current, name: e.currentTarget.value })}
           />
         </div>
       )}
@@ -424,15 +520,17 @@ export function Walk() {
           )}
           {capture.mode === "rough" && (
             <>
+              <Accuracy metres={capture.fix.accuracy} refining={!!refiningId} />
               <p>
-                Accuracy is only ±{Math.ceil(capture.fix.accuracy ?? 0)} m. Try again in a clearer
-                spot, or keep this approximate pin.
+                {refiningId
+                  ? "Checking for a better location. You can keep this pin now."
+                  : "This pin may be off by quite a bit. Retry in the open or keep it and adjust it on the map."}
               </p>
               <div className="walk-buttons">
-                <button className="primary" onClick={() => void mark(capture)}>
-                  Try again
+                <button onClick={() => void mark(capture)}>Try again</button>
+                <button className="primary" onClick={() => place(capture, capture.fix)}>
+                  Keep pin
                 </button>
-                <button onClick={() => place(capture, capture.fix)}>Keep pin</button>
               </div>
             </>
           )}
@@ -469,11 +567,11 @@ export function Walk() {
         </section>
       )}
 
-      {pins.length > 0 && (
+      {(preview || pins.length > 0) && (
         <WalkMap
-          pins={pins}
-          path={path}
-          activeId={active?.id ?? null}
+          pins={preview?.pins ?? pins}
+          path={preview?.path ?? path}
+          activeId={rough?.id ?? active?.id ?? refiningId}
           onSelect={(id) => {
             if (!saving && !capture) select(id);
           }}
@@ -487,6 +585,13 @@ export function Walk() {
         />
       )}
 
+      {checking && refining && (
+        <div className="walk-panel">
+          <strong>{pointName(refining)}</strong>
+          <Accuracy metres={refining.accuracy} refining onKeep={stopGps} />
+        </div>
+      )}
+
       {active && !capture && (
         <section className="walk-panel walk-edit" key={active.id}>
           <div className="walk-between">
@@ -495,6 +600,7 @@ export function Walk() {
               {review ? "Back to review" : "Done with pin"}
             </button>
           </div>
+          <Accuracy metres={active.accuracy} refining={refiningId === active.id} onKeep={stopGps} />
           <label htmlFor="pin-note">Private note (optional)</label>
           <textarea
             id="pin-note"
@@ -510,14 +616,18 @@ export function Walk() {
               if (!e.currentTarget.open) setAdjust(false);
             }}
           >
-            <summary>
-              Pin options <span>{accuracyText(active.accuracy)}</span>
-            </summary>
+            <summary>Pin options</summary>
             <p className="muted small">
               {active.lat.toFixed(6)}, {active.lng.toFixed(6)}
             </p>
             <div className="walk-buttons">
-              <button onClick={() => setAdjust(!adjust)} aria-expanded={adjust}>
+              <button
+                onClick={() => {
+                  stopGps();
+                  setAdjust(!adjust);
+                }}
+                aria-expanded={adjust}
+              >
                 {adjust ? "Lock pin" : "Adjust pin"}
               </button>
               <button onClick={() => void mark({ kind: active.kind, replace: active.id })}>
@@ -539,13 +649,19 @@ export function Walk() {
                 <>
                   <button
                     disabled={stationIndex <= 0}
-                    onClick={() => commit(moveStation(walk, active.id, -1))}
+                    onClick={() => {
+                      stopGps();
+                      commit(moveStation(latest.current, active.id, -1));
+                    }}
                   >
                     ↑ Earlier
                   </button>
                   <button
                     disabled={stationIndex >= stations.length - 1}
-                    onClick={() => commit(moveStation(walk, active.id, 1))}
+                    onClick={() => {
+                      stopGps();
+                      commit(moveStation(latest.current, active.id, 1));
+                    }}
                   >
                     ↓ Later
                   </button>
@@ -630,7 +746,20 @@ export function Walk() {
                   <strong>{pointName(p)}</strong>
                   <span dir="auto">{p.notes.trim() || accuracyText(p.accuracy)}</span>
                 </span>
-                <span aria-hidden="true">›</span>
+                <span className="walk-row-end">
+                  {p.accuracy !== null && (
+                    <span className="walk-row-reading" title={accuracyBand(p.accuracy).label}>
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: accuracyBand(p.accuracy).color }}
+                      />
+                      {p.notes.trim()
+                        ? `±${Math.ceil(p.accuracy)} m`
+                        : accuracyBand(p.accuracy).label}
+                    </span>
+                  )}
+                  <span aria-hidden="true">›</span>
+                </span>
               </button>
             ))}
           </div>
@@ -657,6 +786,7 @@ export function Walk() {
               <button
                 className="ghost"
                 onClick={() => {
+                  stopGps();
                   setCapture({ mode: "manual", kind: "station" });
                   showTop();
                 }}
@@ -694,7 +824,7 @@ export function Walk() {
               <Link to={`/tracks/${walk.id}`}>Open existing track</Link>
               <button
                 onClick={() => {
-                  commit({ ...walk, id: crypto.randomUUID() });
+                  commit({ ...latest.current, id: crypto.randomUUID() });
                   setSaveIssue(null);
                 }}
               >
